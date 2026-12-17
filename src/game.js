@@ -200,7 +200,157 @@ function renderBackground() {
     const c = M(standPoint(-30, -2)), d = M(standPoint(260, -2));
     line(c.x, c.y, d.x, d.y, team.accent, 1);
   }
+  drawDugoutBg('L'); drawDugoutBg('R');
   G = ctx;
+}
+
+// ================= 벤치 클리어링 =================
+const DUG = { x: 98, y: 166, w: 30, h: 12 }; // 3루 쪽(왼쪽) 덕아웃, 1루 쪽은 좌우 반전
+const dugTeam = (side) => (side === 'R' ? S.my : S.opp);
+function drawDugoutBg(side) {
+  const team = dugTeam(side);
+  const x = side === 'L' ? DUG.x : W - DUG.x - DUG.w, y = DUG.y;
+  R(x - 1, y + DUG.h, DUG.w + 2, 3, '#c08a55'); // 앞 흙
+  R(x, y, DUG.w, DUG.h, '#141629'); // 안쪽 그늘
+  R(x, y + 7, DUG.w, 2, '#5a4a3a'); // 벤치
+  R(x - 2, y - 3, DUG.w + 4, 3, team.main); R(x - 2, y - 1, DUG.w + 4, 1, team.accent); // 지붕
+  R(x, y + DUG.h - 1, DUG.w, 1, '#9a9a9a'); // 난간
+}
+// 덕아웃에 앉아 있는 선수들 (평소)
+function drawDugoutPlayers() {
+  for (const side of ['L', 'R']) {
+    const team = dugTeam(side);
+    const x0 = side === 'L' ? DUG.x : W - DUG.x - DUG.w;
+    for (let i = 0; i < 6; i++) {
+      const x = x0 + 3 + i * 5, bob = Math.sin(S.time * 6 + i * 2) > 0.7 + (S.ex[side] > 0.6 ? -0.8 : 0) ? 1 : 0;
+      const y = DUG.y + 7 - bob;
+      R(x - 1, y - 2, 3, 2, team.main);
+      R(x - 1, y - 5, 3, 3, SKIN); R(x - 1, y - 6, 3, 1, team.main);
+    }
+  }
+}
+
+const BRAWL_WORDS = ['#@!', '뭐야!', '덤벼!', '이게!', '야!!', '왜 맞혀!', '그만해!', '비켜!'];
+function startBrawl() {
+  S.brawlPending = false;
+  const C = { x: 200, y: 186 };
+  const fieldT = fieldTeam(), batT = batTeam();
+  const fieldSide = fieldKey() === 'my' ? 'R' : 'L', batSide = fieldSide === 'R' ? 'L' : 'R';
+  const people = [];
+  const add = (x, y, team, o = {}) => people.push({ x, y, ox: x, oy: y, team, delay: o.delay ?? rand(0.15, 1.1), spd: o.spd ?? rand(55, 80), ph: Math.random() * 6, lead: !!o.lead, ump: !!o.ump, gone: !!o.gone });
+  // 그라운드에 있던 선수들
+  for (const f of S.fielders) add(f.x, f.y, fieldT, { lead: f.role === 'P', delay: f.role === 'P' ? 0.1 : undefined });
+  add(HOME_C.x, HOME_C.y + 2, fieldT, { delay: 0.2 });
+  S.runners.forEach((r, i) => {
+    const seg = Math.min(3, Math.floor(r.pos)), fr = r.pos - seg, a = BASES[seg], b = BASES[seg + 1];
+    add(lerp(a.x, b.x, fr) + 3, lerp(a.y, b.y, fr) + 1, batT, { lead: i === 0 && r.base === 1, delay: r.base === 1 ? 0 : undefined, spd: r.base === 1 ? 85 : undefined });
+  });
+  // 덕아웃에서 뛰쳐나오는 선수들
+  for (const [side, team] of [[fieldSide, fieldT], [batSide, batT]]) {
+    const x0 = side === 'L' ? DUG.x : W - DUG.x - DUG.w;
+    for (let i = 0; i < 6; i++) add(x0 + 3 + i * 5, DUG.y + 9, team, { delay: rand(0.3, 1.4), gone: true });
+  }
+  // 심판들
+  add(211, 236, null, { ump: true, delay: 0.9, spd: 45 });
+  add(B1.x + 8, B1.y - 6, null, { ump: true, delay: 1.2, spd: 45 });
+  // 자리 배정: 주동자 둘은 한가운데, 나머지는 주변으로 둘러쌈
+  for (const p of people) {
+    if (p.lead) { p.tx = C.x + (p.team === fieldT ? 3 : -3); p.ty = C.y; continue; }
+    const a = Math.random() * Math.PI * 2, rr = p.ump ? 1.25 : Math.sqrt(Math.random()) * 0.95 + 0.2;
+    p.tx = C.x + Math.cos(a) * 28 * rr; p.ty = C.y + Math.sin(a) * 9 * rr;
+  }
+  S.brawl = { t: 0, dur: 8, C, people, fx: [], fxT: 0, cheerT: 0 };
+  S.batterVisible = false;
+  setPhase('brawl');
+  showMsg('벤치 클리어링!!', '양 팀 선수들이 모두 뛰쳐나왔다!', { color: '#ff5d5d', dur: 2.4 });
+  excite('L', 1.6, '싸워!!'); excite('R', 1.6, '와아아!!');
+  sfx.cheer(1); sfx.out();
+}
+
+function updateBrawl(dt) {
+  const B = S.brawl;
+  if (!B) return;
+  B.t += dt;
+  const back = B.t > 5.4;
+  if (B.t > 4.9 && !B.calm) { B.calm = true; showMsg('심판들이 뜯어말리는 중…', '', { big: false, color: '#ffffff', dur: 1.6 }); }
+  for (const p of B.people) {
+    if (B.t < p.delay) continue;
+    const tx = back ? p.ox : p.tx, ty = back ? p.oy : p.ty;
+    const d = Math.hypot(tx - p.x, ty - p.y);
+    const sp = back ? 40 : p.spd;
+    if (d > 0.6) { const m = Math.min(d, sp * dt); p.x += ((tx - p.x) / d) * m; p.y += ((ty - p.y) / d) * m; p.moving = true; }
+    else p.moving = false;
+    p.arrived = !back && d < 3;
+  }
+  // 몸싸움 효과 (별·고함·먼지)
+  const scuffle = B.t > 1.2 && B.t < 5.2;
+  if (scuffle) {
+    B.fxT -= dt;
+    if (B.fxT <= 0) {
+      B.fxT = rand(0.07, 0.16);
+      const near = B.people.filter((p) => p.arrived && !p.ump);
+      if (near.length) {
+        const p = pick(near);
+        B.fx.push(Math.random() < 0.6
+          ? { kind: 'star', x: p.x + rand(-4, 4), y: p.y - rand(6, 12), t: 0, dur: 0.25 }
+          : { kind: 'word', x: p.x + rand(-6, 6), y: p.y - 14, t: 0, dur: 0.7, text: pick(BRAWL_WORDS), c: pick(['#ffffff', '#ffd23f', '#ff8c8c']) });
+      }
+    }
+    B.cheerT -= dt;
+    if (B.cheerT <= 0) { B.cheerT = 1.1; sfx.cheer(0.8); excite(Math.random() < 0.5 ? 'L' : 'R', 0.4); }
+  }
+  for (const f of B.fx) f.t += dt;
+  B.fx = B.fx.filter((f) => f.t < f.dur);
+  if (B.t >= B.dur) {
+    S.brawl = null;
+    showMsg('양 팀 모두 경고!', '경기를 재개합니다', { color: '#ffd23f', dur: 1.6 });
+    afterPlay();
+  }
+}
+
+function drawBrawlPerson(p) {
+  const B = S.brawl;
+  if (p.gone && B.t < p.delay) return; // 아직 덕아웃 안
+  const scuffle = p.arrived && B.t > 1.2 && B.t < 5.4;
+  const jx = scuffle ? Math.round(Math.sin(B.t * 16 + p.ph) * 1.5) : 0;
+  const x = Math.round(p.x + jx), y = Math.round(p.y);
+  if (p.ump) {
+    R(x - 2, y - 1, 2, 1, '#151515'); R(x + 1, y - 1, 2, 1, '#151515');
+    R(x - 2, y - 3, 2, 2, '#6d6d6d'); R(x + 1, y - 3, 2, 2, '#6d6d6d');
+    R(x - 2, y - 7, 5, 4, '#1d2340');
+    R(x - 1, y - 10, 3, 3, SKIN); R(x - 1, y - 11, 3, 1, '#111111');
+    const w = Math.sin(B.t * 12 + p.ph) > 0 ? 1 : 0; // 양팔 벌려 말리기
+    R(x - 7, y - 8 - w, 5, 1, '#1d2340'); R(x + 3, y - 8 + w, 5, 1, '#1d2340');
+    return;
+  }
+  smallPlayer(x, y, p.team, { helmet: true, running: p.moving });
+  if (scuffle) {
+    const main = p.team.main, f = Math.sin(B.t * 20 + p.ph * 3);
+    if (f > 0.3) { R(x - 4, y - 11, 1, 4, main); R(x + 4, y - 11, 1, 4, main); R(x - 4, y - 12, 1, 1, SKIN); R(x + 4, y - 12, 1, 1, SKIN); } // 팔 번쩍
+    else if (f < -0.4) { const d = Math.sin(p.ph) > 0 ? 1 : -1; R(x + d * 3, y - 7, d * 4, 1, main); R(x + d * 7, y - 8, 1, 2, SKIN); } // 밀치기
+  }
+}
+
+function drawBrawlFx() {
+  const B = S.brawl;
+  if (!B) return;
+  if (B.t > 1.3 && B.t < 5.3) {
+    // 뿌연 흙먼지 구름
+    G.save();
+    G.globalAlpha = 0.35;
+    for (let i = 0; i < 7; i++) {
+      const a = i * 0.9 + B.t * 1.5;
+      ellipse(B.C.x + Math.cos(a) * 18, B.C.y - 4 + Math.sin(a * 1.3) * 4, 7 + (i % 3) * 2, 4, '#d8b080');
+    }
+    G.restore();
+  }
+  for (const f of B.fx) {
+    if (f.kind === 'star') {
+      const x = Math.round(f.x), y = Math.round(f.y), s = f.t < 0.12 ? 2 : 1;
+      R(x - s - 1, y, s * 2 + 3, 1, '#ffffff'); R(x, y - s - 1, 1, s * 2 + 3, '#ffffff');
+      R(x - 1, y - 1, 3, 3, '#ffd23f');
+    } else txt(f.text, f.x, f.y - f.t * 8, { size: 8, font: 'Galmuri7', color: f.c });
+  }
 }
 
 // ================= 관중 =================
@@ -557,6 +707,7 @@ function makeFielders() {
 
 function startGame() {
   S.inning = 1; S.half = 'top'; S.score = { my: 0, opp: 0 }; S.line = { my: [], opp: [] };
+  S.hbpCount = 0; S.brawl = null; S.brawlPending = false;
   S.history = []; S.pendingEnd = false; S.particles = []; S.bubbles = [];
   S.defense = { my: makeDefense(), opp: makeDefense() };
   makeFielders();
@@ -1266,7 +1417,9 @@ function resolveCount(kind) {
   if (kind === 'hbp') {
     stealDone();
     sfx.mitt(); sfx.out();
-    showMsg('몸에 맞는 공!', '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
+    S.hbpCount = (S.hbpCount || 0) + 1;
+    if (S.hbpCount >= 2) S.brawlPending = true;
+    showMsg('몸에 맞는 공!', S.hbpCount >= 2 ? `오늘만 벌써 ${S.hbpCount}번째 데드볼!` : '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
     excite(sideOf(batKey()), 0.7, '괜찮아?!');
     walk(batTeam());
     S.batterVisible = false;
@@ -1484,9 +1637,12 @@ function update(dt) {
     }
     case 'running': {
       const moving = moveRunners(dt);
-      if (!moving && !S.post && S.pt > 0.8) afterPlay();
+      if (!moving && !S.post && S.pt > 0.8) { if (S.brawlPending) startBrawl(); else afterPlay(); }
       break;
     }
+    case 'brawl':
+      updateBrawl(dt);
+      break;
     case 'post':
       moveRunners(dt);
       break;
@@ -1667,8 +1823,11 @@ function renderWide() {
   const fieldT = S.screen === 'play' ? fieldTeam() : S.opp;
   const batT = S.screen === 'play' ? batTeam() : S.my;
 
+  if (!S.brawl) drawDugoutPlayers();
   // 수비수 / 주자 (y 순서로)
   const actors = [];
+  if (S.brawl) for (const p of S.brawl.people) actors.push({ y: p.y, draw: () => drawBrawlPerson(p) });
+  else {
   for (const f of S.fielders) if (!(f.role === 'P' && pitcherIdle())) actors.push({ y: f.y, draw: () => drawFielder(f, fieldT) });
   for (const r of S.runners) {
     const seg = Math.min(3, Math.floor(r.pos)), fr = r.pos - seg;
@@ -1682,10 +1841,12 @@ function renderWide() {
     const x = lerp(HP.x, B1.x, S.batterRunner.pos) + 3, y = lerp(HP.y, B1.y, S.batterRunner.pos) + 1;
     actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, running: true }) });
   }
+  }
   if (S.bump) actors.push({ y: S.bump.y, draw: () => drawBaseUmp(S.bump.x, S.bump.y, S.bump.call, S.bump.t) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
 
-  if (pitcherIdle()) drawPitcher(fieldT, S.screen === 'attract' ? Math.min(1, S.pitcherP) : S.pitcherP);
+  if (S.brawl) drawBrawlFx();
+  else if (pitcherIdle()) drawPitcher(fieldT, S.screen === 'attract' ? Math.min(1, S.pitcherP) : S.pitcherP);
 
   // 스트라이크 존 & 조준점
   const showZone = S.screen === 'play' && ['between', 'windup', 'pitch', 'aim'].includes(S.phase);
@@ -1696,8 +1857,7 @@ function renderWide() {
   }
 
   if (S.batterVisible) drawBatter(batT);
-  drawCatcher(fieldT);
-  drawUmpire();
+  if (!S.brawl) { drawCatcher(fieldT); drawUmpire(); }
 
   if (S.phase === 'aim') {
     const a = aimPos();
