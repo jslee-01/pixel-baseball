@@ -45,7 +45,7 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 .btn.big { font-size: clamp(14px, 3vmin, 24px); background: #3bb273; }
 .btn.ghost { background: #2a2d4a; }
 .btn.small { padding: .2em .6em; }
-.btn.pitch.active { background: #ffd23f; color: #111; }
+.btn.pitch.active, .btn.opt.active { background: #ffd23f; color: #111; }
 .row { display: flex; gap: 1em; flex-wrap: wrap; justify-content: center; }
 
 #records { width: min(92%, 520px); }
@@ -60,5 +60,5 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 .score { font-size: clamp(16px, 4vmin, 34px); margin: 0; }
 
 #controls { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 8px 4px; min-height: 52px; }
-#pitch-pick { display: flex; gap: .5em; }
+#pitch-pick, #bat-pick { display: flex; gap: .5em; }
 #help { margin: 0; font-size: clamp(10px, 1.8vmin, 14px); color: #a5a9c9; flex: 1; text-align: center; }
