@@ -434,6 +434,7 @@ function startGame() {
 
 function startHalf() {
   S.outs = 0; S.balls = 0; S.strikes = 0; S.runners = []; S.flight = null; S.ball = null;
+  S.closeHold = false; S.impact = null;
   S.line[batKey()][S.inning - 1] = 0;
   S.batterVisible = true; S.batterP = -1;
   for (const f of S.fielders) { f.x = f.home.x; f.y = f.home.y; f.target = null; }
@@ -636,6 +637,7 @@ function resolveCount(kind) {
     }
     showMsg(look ? '스트라이크!' : '헛스윙!', sub, { big: false, color: '#ffd23f', dur: 1 });
   }
+  S.closeHold = true; // 같은 타석이 이어지면 클로즈업 유지
   setPhase('between', 0.9);
 }
 
@@ -678,6 +680,7 @@ function scoreRun(r) {
 }
 
 function afterPlay() {
+  S.closeHold = false;
   // 끝내기 체크
   if (S.half === 'bottom' && S.inning >= INNINGS && S.score.my > S.score.opp) {
     showMsg('끝내기!!', `${S.my.abbr} 승리!`, { dur: 2.5, color: '#ff5d8f' });
@@ -726,6 +729,8 @@ function update(dt) {
   }
   S.particles = S.particles.filter((p) => p.life > 0);
   if (S.msg) { S.msg.t += dt; if (S.msg.t > S.msg.dur) S.msg = null; }
+  if (S.impact) { S.impact.t += dt; if (S.impact.t > 0.4) S.impact = null; }
+  if (S.cut > 0) S.cut -= dt;
 
   // 수비수 이동
   for (const f of S.fielders) {
@@ -774,7 +779,11 @@ function update(dt) {
       if (sw && sw.cpu && !sw.animated && p.t >= sw.contactAt - LEAD) { sw.animated = true; S.batterP = 0; sfx.swing(); S.swing = sw; }
       if (sw && !sw.done && p.t >= sw.contactAt) {
         sw.done = true;
-        if (sw.res.kind !== 'miss') { sfx.hit(); startFlight(sw.res); break; }
+        if (sw.res.kind !== 'miss') {
+          const bb = bigBallPos(p);
+          S.impact = { t: 0, x: bb.x, y: bb.y, dir: clamp(sw.res.a ?? 0, -1.4, 1.4) };
+          sfx.hit(); startFlight(sw.res); break;
+        }
       }
       let endT = p.dur + 0.1;
       if (sw && !sw.done && sw.res.kind !== 'miss') endT = Math.max(endT, sw.contactAt + 0.001);
@@ -825,9 +834,141 @@ function update(dt) {
 }
 
 // ================= 그리기 =================
+// --- 타자 시점 클로즈업 (투구·스윙 순간)
+const spr = document.createElement('canvas');
+spr.width = 64; spr.height = 64;
+const sctx = spr.getContext('2d');
+// 작은 도트 스프라이트를 오프스크린에 그린 뒤 정수배로 확대해서 찍는다 (도트 느낌 유지)
+function bigSprite(drawFn, sx, sy, w, h, dx, dy, scale) {
+  sctx.clearRect(0, 0, 64, 64);
+  const prev = G;
+  G = sctx;
+  sctx.save(); sctx.translate(-sx, -sy); drawFn(); sctx.restore();
+  G = prev;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(spr, 0, 0, w, h, Math.round(dx), Math.round(dy), w * scale, h * scale);
+}
+const PSC = { sx: 188, sy: 158, dx: 164, dy: 59, s: 3 }; // 투수 확대 배치
+const BSC = { sx: 170, sy: 178, dx: 28, dy: 48, s: 5 }; // 타자 확대 배치
+const ZB = { cx: 188, cy: 154, sx: 76 / 12, sy: 84 / 12 }; // 확대된 스트라이크 존
+const mapZ = (p) => ({ x: ZB.cx + (p.x - 200) * ZB.sx, y: ZB.cy + (p.y - 192) * ZB.sy });
+const HAND = { x: PSC.dx + (REL.x - PSC.sx) * PSC.s, y: PSC.dy + (REL.y - PSC.sy) * PSC.s };
+
+function bigBallPos(p) {
+  const u = clamp(p.t / p.dur, 0, 1);
+  const uu = u * u * 0.6 + u * 0.4; // 가까워질수록 빨라 보이게
+  const to = mapZ(p.to);
+  if (p.t > p.dur) { const m = mapZ(S.mitt); return { x: m.x, y: m.y, r: 9 }; }
+  const bulge = 4 * u * (1 - u);
+  return {
+    x: lerp(HAND.x, to.x, uu) + p.brk * bulge * 3,
+    y: lerp(HAND.y, to.y, uu) + p.drop * bulge * 5,
+    r: 1.5 + 7.5 * uu,
+  };
+}
+
+function isClose() {
+  if (S.screen !== 'play') return false;
+  if (S.impact) return true;
+  if (['aim', 'windup', 'pitch'].includes(S.phase)) return true;
+  return S.phase === 'between' && S.closeHold;
+}
+
+function drawBigBall(x, y, r) {
+  const rr = Math.max(1, Math.round(r));
+  ellipse(x, y + 1, rr, rr, '#9aa0b5');
+  ellipse(x, y, rr, rr, '#ffffff');
+  if (rr >= 3) {
+    for (let i = -rr + 1; i < rr; i += 2) {
+      R(x - Math.round(rr * 0.45) + Math.round(Math.abs(i) * 0.25), y + i, 1, 1, '#e94f37');
+      R(x + Math.round(rr * 0.45) - Math.round(Math.abs(i) * 0.25), y + i, 1, 1, '#e94f37');
+    }
+  }
+}
+
+function renderClose() {
+  const fieldT = fieldTeam(), batT = batTeam();
+  // 하늘 + 뒤쪽 관중석 (왼쪽 3루 / 오른쪽 1루)
+  R(0, 0, W, 16, '#0b0e28');
+  R(0, 14, W, 34, '#262a52');
+  for (let row = 0; row < 4; row++) {
+    for (let x = 2 + (row % 2) * 2; x < W; x += 5) {
+      const side = x < W / 2 ? 'L' : 'R';
+      const team = side === 'R' ? S.my : S.opp;
+      const h = (x * 7 + row * 13) % 10;
+      const col = h < 6 ? team.main : h < 8 ? team.accent : '#dddddd';
+      const j = Math.sin(S.time * 8 + x * 0.7 + row) > 1.05 - S.ex[side] * 0.8 ? 2 : 0;
+      const y = 18 + row * 7 - j;
+      R(x, y + 2, 3, 3, col); R(x + 1, y, 1, 2, SKINS[h % 5]);
+    }
+  }
+  // 펜스, 잔디, 내야
+  R(0, 46, W, 12, '#1f5d3a'); R(0, 46, W, 2, '#ffd23f');
+  let y = 58, h = 4, k = 0;
+  while (y < HH) { R(0, y, W, Math.ceil(h), k % 2 ? '#3b8a3e' : '#45a049'); y += Math.ceil(h); h += 1.6; k++; }
+  ellipse(200, 150, 240, 46, '#c08a55');
+  ellipse(200, 128, 52, 11, '#cf9f6c');
+  R(186, 123, 28, 3, '#ffffff');
+  ellipse(188, 252, 190, 44, '#c08a55');
+  poly([[148, 224], [228, 224], [228, 231], [188, 242], [148, 231]], '#f4f4f4');
+
+  // 투수 (3배)
+  bigSprite(() => drawPitcher(fieldT, S.pitcherP), PSC.sx, PSC.sy, 24, 24, PSC.dx, PSC.dy, PSC.s);
+
+  // 스트라이크 존
+  const z0 = mapZ({ x: ZONE.x0, y: ZONE.y0 }), z1 = mapZ({ x: ZONE.x1, y: ZONE.y1 });
+  G.fillStyle = 'rgba(255,255,255,0.08)';
+  G.fillRect(Math.round(z0.x), Math.round(z0.y), Math.round(z1.x - z0.x), Math.round(z1.y - z0.y));
+  G.fillStyle = 'rgba(255,255,255,0.55)';
+  for (let x = z0.x; x <= z1.x; x += 4) { G.fillRect(Math.round(x), Math.round(z0.y), 2, 1); G.fillRect(Math.round(x), Math.round(z1.y), 2, 1); }
+  for (let yy = z0.y; yy <= z1.y; yy += 4) { G.fillRect(Math.round(z0.x), Math.round(yy), 1, 2); G.fillRect(Math.round(z1.x), Math.round(yy), 1, 2); }
+
+  // 타자 (5배) — 스윙 애니메이션 포함
+  if (S.batterVisible || S.impact) bigSprite(() => drawBatter(batT), BSC.sx, BSC.sy, 40, 36, BSC.dx, BSC.dy, BSC.s);
+
+  // 조준점
+  if (S.phase === 'aim') {
+    const a = mapZ(aimPos());
+    const c = inZone(aimPos()) ? '#ffd23f' : '#ff5d5d';
+    R(a.x - 12, a.y - 1, 8, 2, c); R(a.x + 5, a.y - 1, 8, 2, c);
+    R(a.x - 1, a.y - 12, 2, 8, c); R(a.x - 1, a.y + 5, 2, 8, c);
+    R(a.x - 1, a.y - 1, 2, 2, c);
+  }
+
+  // 포수 미트 + 공
+  const pitchOn = S.phase === 'pitch' && S.pitch;
+  const u = pitchOn ? S.pitch.t / S.pitch.dur : 0;
+  if (pitchOn && u > 0.55) {
+    const m = mapZ(S.mitt);
+    ellipse(m.x, m.y + 2, 11, 10, '#7b4a1e'); ellipse(m.x, m.y + 1, 6, 5, '#5d3714');
+  }
+  if (pitchOn && !S.impact) { const b = bigBallPos(S.pitch); drawBigBall(b.x, b.y, b.r); }
+
+  // 타격 순간: 번쩍 + 공이 날아감
+  if (S.impact) {
+    const t = S.impact.t, ix = S.impact.x, iy = S.impact.y;
+    if (t < 0.09) { ellipse(ix, iy, 16, 16, '#fff6c4'); ellipse(ix, iy, 10, 10, '#ffffff'); }
+    const bx = ix + S.impact.dir * 320 * t, by = iy - 420 * t;
+    drawBigBall(bx, by, Math.max(1, 7 - t * 20));
+    txt('딱!', ix + 18, iy - 34, { size: 24, color: '#ffd23f', thick: 2 });
+  }
+}
+
 function render() {
   G = ctx;
   ctx.imageSmoothingEnabled = false;
+  const close = isClose();
+  if (close !== S.lastView) { S.cut = 0.12; S.lastView = close; }
+  if (close) renderClose(); else renderWide();
+
+  for (const p of S.particles) if (!(p.delay > 0)) R(p.x, p.y, 2, 2, p.c);
+  if (!close) for (const b of S.bubbles) drawBubble(b);
+  drawHUD();
+  drawMsg();
+  if (S.cut > 0) { G.fillStyle = `rgba(0,0,0,${Math.min(1, S.cut / 0.12)})`; G.fillRect(0, 0, W, HH); }
+}
+
+function renderWide() {
   ctx.drawImage(bg, 0, 0);
 
   // 관중
@@ -884,12 +1025,9 @@ function render() {
     ellipse(S.ball.x, S.ball.y, Math.max(1, Math.round(r)), Math.max(1, Math.round(r)), '#ffffff');
   }
 
-  // 파티클
-  for (const p of S.particles) if (!(p.delay > 0)) R(p.x, p.y, 2, 2, p.c);
-  for (const b of S.bubbles) drawBubble(b);
+}
 
-  drawHUD();
-
+function drawMsg() {
   if (S.msg) {
     const m = S.msg;
     const pop = Math.min(1, m.t * 8);
@@ -932,6 +1070,10 @@ function drawHUD() {
   txt('B', 8, 16, { size: 8, font: 'Galmuri7', color: '#7ee081', outline: false, align: 'left' }); dots(16, 17, 3, S.balls, '#7ee081');
   txt('S', 8, 24, { size: 8, font: 'Galmuri7', color: '#ffd23f', outline: false, align: 'left' }); dots(16, 25, 2, S.strikes, '#ffd23f');
   txt('O', 8, 32, { size: 8, font: 'Galmuri7', color: '#ff6b6b', outline: false, align: 'left' }); dots(16, 33, 2, S.outs, '#ff6b6b');
+  // 주자 상황 (다이아몬드)
+  const occ = (b) => S.runners.some((r) => r.pos === r.target && r.base === b);
+  const dm = (x, y, on) => { const c = on ? '#ffd23f' : '#55597a'; R(x - 2, y, 5, 1, c); R(x, y - 2, 1, 5, c); R(x - 1, y - 1, 3, 3, c); };
+  dm(55, 22, occ(2)); dm(61, 28, occ(1)); dm(49, 28, occ(3));
   // 오른쪽: 상황 안내
   R(W - 79, 3, 76, 38, 'rgba(12,12,20,0.85)');
   txt(userBatting() ? '⚾ 공격' : '🧤 수비', W - 41, 5, { size: 10, font: 'Galmuri9', color: userBatting() ? '#ff8c8c' : '#9ad1ff', outline: false });
