@@ -1418,7 +1418,7 @@ function drawHUD() {
     const y = y0 + 14 + i * 11;
     const active = S.screen === 'play' && batKey() === k;
     R(x0 + 3, y + 1, 3, 8, t.main);
-    txt((active ? '▶' : ' ') + t.abbr, x0 + 8, y, { size: 10, font: 'Galmuri9', align: 'left', color: active ? '#ffd23f' : '#ffffff', outline: false });
+    txt((active ? '▶' : ' ') + Array.from(t.name.replace(/\s/g, '')).slice(0, 2).join(''), x0 + 8, y, { size: 10, font: 'Galmuri9', align: 'left', color: active ? '#ffd23f' : '#ffffff', outline: false });
     for (let n = 0; n < INNINGS; n++) {
       const v = S.line[k][n];
       txt(v === undefined ? '-' : String(v), cols[n], y, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false });
