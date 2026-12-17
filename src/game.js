@@ -36,7 +36,7 @@ const REL = { x: 196, y: 168 };
 const ZONE = { x0: 194, x1: 206, y0: 186, y1: 198 };
 const WALL_Y = 52;
 const LEAD = 0.07; // 버튼을 누른 뒤 배트가 공에 닿기까지 걸리는 시간
-const INNINGS = 3;
+const INNINGS = 5;
 
 // 관중석 (좌: 3루 / 우: 1루) — 왼쪽 기준으로 만들고 오른쪽은 좌우 반전
 const SU = { x: 138 / Math.hypot(138, 166), y: 166 / Math.hypot(138, 166) };
@@ -449,7 +449,7 @@ function nextBatter() { S.balls = 0; S.strikes = 0; S.batterVisible = true; S.ba
 
 const inZone = (p) => p.x >= ZONE.x0 - 1 && p.x <= ZONE.x1 + 1 && p.y >= ZONE.y0 - 1 && p.y <= ZONE.y1 + 1;
 const PITCH_NAMES = { fast: '직구', curve: '커브', change: '체인지업' };
-const aimPos = () => ({ x: 200 + 9.5 * Math.sin(S.time * 2.3), y: 192 + 8.5 * Math.sin(S.time * 3.1 + 1) });
+const aimPos = () => ({ x: 200 + 9.5 * Math.sin(S.time * 1.25), y: 192 + 8.5 * Math.sin(S.time * 1.7 + 1) });
 
 function makePitch(type, to) {
   const spec = {
@@ -1047,9 +1047,9 @@ function drawHUD() {
   const x0 = 128, y0 = 3;
   R(x0, y0, 144, 38, '#0c0c14'); R(x0, y0, 144, 1, '#ffd23f'); R(x0, y0 + 37, 144, 1, '#ffd23f');
   R(x0, y0, 1, 38, '#ffd23f'); R(x0 + 143, y0, 1, 38, '#ffd23f');
-  const cols = [190, 206, 222];
-  ['1', '2', '3'].forEach((c, i) => txt(c, cols[i], y0 + 3, { size: 10, font: 'Galmuri9', color: '#9ad1ff', outline: false }));
-  txt('R', 250, y0 + 3, { size: 10, font: 'Galmuri9', color: '#ff8c8c', outline: false });
+  const cols = Array.from({ length: INNINGS }, (_, i) => 184 + i * 13);
+  cols.forEach((cx, i) => txt(String(i + 1), cx, y0 + 3, { size: 10, font: 'Galmuri9', color: '#9ad1ff', outline: false }));
+  txt('R', 256, y0 + 3, { size: 10, font: 'Galmuri9', color: '#ff8c8c', outline: false });
   const rows = [['opp', S.opp], ['my', S.my]];
   rows.forEach(([k, t], i) => {
     const y = y0 + 14 + i * 11;
@@ -1060,7 +1060,7 @@ function drawHUD() {
       const v = S.line[k][n];
       txt(v === undefined ? '-' : String(v), cols[n], y, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false });
     }
-    txt(String(S.score[k]), 250, y, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
+    txt(String(S.score[k]), 256, y, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
   });
 
   if (S.screen !== 'play') return;
