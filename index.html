@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>픽셀 베이스볼</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="app">
+    <div id="stage">
+      <canvas id="game" width="400" height="240"></canvas>
+
+      <!-- 타이틀 / 팀 선택 -->
+      <section id="title" class="overlay">
+        <h1>⚾ 픽셀 베이스볼</h1>
+        <p class="sub">나의 팀을 고르세요 (1루 응원석이 당신의 팬!)</p>
+        <div id="team-grid"></div>
+        <div class="custom">
+          <input id="custom-name" maxlength="12" placeholder="직접 팀 이름 입력 (선택)" />
+        </div>
+        <button id="start-btn" class="btn big">경기 시작</button>
+        <div id="records">
+          <h2>최근 경기 기록</h2>
+          <ol id="record-list"><li class="muted">불러오는 중…</li></ol>
+        </div>
+      </section>
+
+      <!-- 매치업 소개 -->
+      <section id="intro" class="overlay hidden">
+        <div class="vs">
+          <div><small>원정 · 3루</small><strong id="intro-away"></strong></div>
+          <span>VS</span>
+          <div><small>홈 · 1루</small><strong id="intro-home"></strong></div>
+        </div>
+        <p class="muted">3이닝 경기 · 초: 내가 투구 / 말: 내가 타격</p>
+      </section>
+
+      <!-- 경기 종료 -->
+      <section id="end" class="overlay hidden">
+        <h1 id="end-title"></h1>
+        <p id="end-score" class="score"></p>
+        <p id="end-save" class="muted"></p>
+        <div class="row">
+          <button id="again-btn" class="btn">새 상대와 다시</button>
+          <button id="menu-btn" class="btn ghost">팀 다시 고르기</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="controls">
+      <div id="pitch-pick" class="hidden">
+        <button class="btn pitch" data-type="fast">1 직구</button>
+        <button class="btn pitch" data-type="curve">2 커브</button>
+        <button class="btn pitch" data-type="change">3 체인지업</button>
+      </div>
+      <p id="help">스페이스 / 화면 클릭 = 스윙 · 투구</p>
+      <button id="mute-btn" class="btn ghost small">🔊</button>
+    </div>
+  </main>
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
