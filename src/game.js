@@ -385,6 +385,25 @@ function drawFielder(f, team) {
     R(x + 2, yy - 4, 2, 2, GL);
     return;
   }
+  if (pose === 'tag') {
+    const d = f.dir || 1;
+    const show = t > 0.45; // 태그 후 공 들어 보이기
+    const yy = show ? y : y + 1; // 태그 순간엔 몸을 낮춤
+    R(x - 3, y - 1, 2, 1, SH); R(x + 2, y - 1, 2, 1, SH);
+    R(x - 3, yy - 3, 2, 2, PA); R(x + 2, yy - 3, 2, 2, PA);
+    R(x - 2, yy - 7, 5, 4, main); R(x - 1, yy - 6, 2, 2, team.accent);
+    R(x - 1, yy - 10, 3, 3, SKIN); R(x - 1, yy - 11, 3, 1, main); R(x - 2, yy - 10, 1, 1, team.accent);
+    if (!show) {
+      line(x + d, yy - 6, x + d * 6, yy - 2, main);
+      R(x + d * 7 - 1, yy - 3, 2, 2, GL); R(x + d * 7, yy - 3, 1, 1, '#ffffff');
+      if (Math.sin(t * 40) > 0) { R(x + d * 9, yy - 4, 1, 1, '#ffffff'); R(x + d * 9, yy - 1, 1, 1, '#ffffff'); } // 탁! 효과
+    } else {
+      R(x - 3, yy - 7, 1, 3, main);
+      line(x + 2, yy - 7, x + 3, yy - 14, main);
+      R(x + 2, yy - 16, 2, 2, GL); R(x + 3, yy - 17, 1, 1, '#ffffff');
+    }
+    return;
+  }
   let lift = 0;
   if (pose === 'jump') lift = Math.max(0, Math.round(Math.sin(clamp(t / 0.55, 0, 1) * Math.PI) * 6));
   const yy = y - lift;
@@ -486,6 +505,38 @@ function drawCatcher(team) {
   R(m.x - 2, m.y - 2, 5, 4, '#7b4a1e'); R(m.x - 1, m.y - 1, 3, 2, '#5d3714');
 }
 
+// 베이스 심판: call = null(대기) / 'out'(주먹 들어 내리치기) / 'safe'(양팔 벌리기)
+function drawBaseUmp(x, y, call, t) {
+  x = Math.round(x); y = Math.round(y);
+  const NV = '#1d2340', PT = '#6d6d6d';
+  R(x - 2, y - 1, 2, 1, '#151515'); R(x + 1, y - 1, 2, 1, '#151515');
+  R(x - 2, y - 3, 2, 2, PT); R(x + 1, y - 3, 2, 2, PT);
+  R(x - 2, y - 7, 5, 4, NV);
+  R(x - 1, y - 10, 3, 3, SKIN); R(x - 1, y - 11, 3, 1, '#111111'); R(x - 2, y - 10, 1, 1, '#111111');
+  if (call === 'out') {
+    const ph = t % 0.5;
+    R(x - 3, y - 7, 1, 3, NV);
+    if (t > 1.2 || ph < 0.28) { R(x + 3, y - 13, 1, 6, NV); R(x + 3, y - 15, 2, 2, SKIN); } // 주먹 위로
+    else { line(x + 3, y - 8, x + 6, y - 10, NV); R(x + 6, y - 11, 2, 2, SKIN); } // 망치질
+  } else if (call === 'safe') {
+    const w = t < 0.4 && Math.sin(t * 30) > 0 ? 1 : 0;
+    R(x - 7, y - 7 - w, 5, 1, NV); R(x + 3, y - 7 - w, 5, 1, NV);
+    R(x - 8, y - 7 - w, 1, 1, SKIN); R(x + 8, y - 7 - w, 1, 1, SKIN);
+  } else {
+    R(x - 3, y - 7, 1, 3, NV); R(x + 3, y - 7, 1, 3, NV); // 손을 무릎에 두고 대기
+  }
+}
+// 슬라이딩하는 주자 (d: 진행 방향 -1=왼쪽)
+function drawSlider(x, y, team, d) {
+  x = Math.round(x); y = Math.round(y);
+  const rr = (dx, dy, w, h, c) => (d > 0 ? R(x + dx, y + dy, w, h, c) : R(x - dx - w + 1, y + dy, w, h, c));
+  rr(4, -2, 3, 2, '#eeeeee'); rr(7, -2, 1, 2, '#151515');
+  rr(-1, -3, 5, 3, team.main);
+  rr(-4, -5, 3, 3, SKIN); rr(-4, -6, 3, 2, team.main);
+  rr(-2, -6, 1, 2, team.main);
+  if (Math.sin(S.time * 30) > 0) { rr(-7, -1, 2, 1, '#d8b080'); rr(-9, 0, 1, 1, '#d8b080'); } // 흙먼지
+}
+
 function drawUmpire() {
   const x = 211, y = 236;
   R(x - 4, y - 5, 8, 5, '#6d6d6d');
@@ -516,7 +567,7 @@ function startGame() {
 function startHalf() {
   S.outs = 0; S.balls = 0; S.strikes = 0; S.runners = []; S.flight = null; S.ball = null;
   S.closeHold = false; S.impact = null; S.post = null; S.var = null; S.hbpFx = null;
-  S.steal = null; S.stealReq = false; S.bunt = false;
+  S.steal = null; S.stealReq = false; S.bunt = false; S.bump = null; S.cs = null;
   S.batterSpd = rollSpeed();
   S.line[batKey()][S.inning - 1] = 0;
   S.batterVisible = true; S.batterP = -1;
@@ -971,6 +1022,38 @@ function onFlightLanded() {
 }
 
 // --- VAR 판독 화면
+function drawCaught() {
+  const c = S.cs;
+  if (!c) return;
+  const t = c.t;
+  const fade = Math.min(1, t / 0.12, (c.dur - t) / 0.15);
+  G.save(); G.globalAlpha = Math.max(0, fade);
+  G.fillStyle = 'rgba(5,6,20,0.85)'; G.fillRect(0, 0, W, HH);
+  R(56, 34, 288, 160, '#2a2d4a'); R(60, 38, 280, 152, '#45a049'); R(60, 140, 280, 50, '#c08a55');
+  const bx = 214, by = 160;
+  R(bx - 12, by - 4, 24, 9, '#ffffff'); R(bx - 12, by + 5, 24, 2, '#9a9a9a');
+  const team = c.team, fieldT = fieldTeam();
+  // 주자: 왼쪽에서 미끄러져 들어옴
+  const rx = lerp(110, bx - 10, Math.min(1, t / 0.35));
+  { const x = Math.round(rx), y = by - 2;
+    R(x - 18, y - 10, 16, 10, team.main); R(x - 2, y - 8, 14, 6, '#eeeeee'); R(x + 12, y - 8, 4, 6, '#151515');
+    R(x - 28, y - 16, 10, 10, SKIN); R(x - 28, y - 18, 10, 5, team.main);
+    if (t < 0.5) for (let i = 0; i < 5; i++) R(x - 34 - i * 6, y - 2 - ((i * 7 + Math.floor(t * 30)) % 6), 3, 2, '#d8b080'); }
+  // 수비수: 태그 → 공 들어 보이기 (4배 확대)
+  const tg = { x: 12, y: 21, pose: 'tag', poseT: Math.max(0, t - 0.3), dir: -1, hasBall: true, role: 'X' };
+  bigSprite(() => drawFielder(tg, fieldT), 0, 0, 24, 24, bx + 18 - 48, by - 84 + 8, 4);
+  // 심판: 주먹 들어 아웃 콜 (3배)
+  if (t > 0.55) bigSprite(() => drawBaseUmp(12, 21, 'out', t - 0.55), 0, 0, 24, 24, 292 - 36, by - 63 - 8, 3);
+  if (t > 0.3 && t < 0.5) txt('탁!', bx + 2, by - 40, { size: 16, color: '#ffffff', thick: 2 });
+  R(60, 38, 280, 16, 'rgba(0,0,0,0.6)');
+  txt(`◆ 도루 저지 · ${c.base}루`, 200, 41, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
+  if (t > 0.7) {
+    const pop = 1 + Math.max(0, 0.25 - (t - 0.7)) * 2;
+    txt('아웃!!', 292, 64, { size: Math.round(22 * pop), color: '#ff6b6b', thick: 2 });
+  }
+  G.restore();
+}
+
 function drawVAR() {
   const v = S.var;
   if (!v) return;
@@ -1085,7 +1168,10 @@ function stealOr(next, wasStrikeout = false) {
   if (!st || !st.go || !S.runners.includes(st.runner)) { S.steal = null; return next(); }
   const r = st.runner;
   r.frozen = false;
+  r.stealing = true;
   const cover = st.to === 3 ? byRole('3B') : Math.random() < 0.5 ? byRole('SS') : byRole('2B');
+  const bb = st.to === 3 ? B3 : B2;
+  S.bump = { x: bb.x - 9, y: bb.y - 7, call: null, t: 0 };
   cover.target = st.to === 3 ? { x: B3.x + 3, y: B3.y } : { x: B2.x + 3, y: B2.y + 1 };
   cover.speed = 60;
   const catcher = { ...HOME_C, role: 'C', x: HOME_C.x, y: HOME_C.y, hasBall: true };
@@ -1100,21 +1186,35 @@ function stealOr(next, wasStrikeout = false) {
     { type: 'call', fn: () => {
       const margin = r.pos >= r.target ? -0.2 : (r.target - r.pos) / r.rate;
       const out = margin > 0;
+      cover.target = null;
+      setPose(cover, 'tag', { dir: Math.sign(r.target === 3 ? B2.x - B3.x : B1.x - B2.x) || 1, hasBall: true });
+      sfx.mitt();
       const bs = sideOf(batKey()), fs = sideOf(batKey() === 'my' ? 'opp' : 'my');
       r.frozen = true;
       pushSteps(...judgeSteps(`${st.to}루`, out, margin,
         () => {
-          S.runners = S.runners.filter((x) => x !== r);
+          const close = Math.abs(margin) < CLOSE;
+          S.bump.call = 'out'; S.bump.t = 0;
           excite(fs, 1, '도루 저지!!');
-          if (wasStrikeout) { S.outs++; sfx.out(); showMsg('삼진 더블아웃!', `${S.outs} 아웃`, { color: '#ff8c8c' }); }
-          else recordOutKeepBatter(Math.abs(margin) < CLOSE ? 'VAR 판독: 도루 실패!' : '도루 저지!');
-          pushSteps({ type: 'wait', dur: 0.6 }, { type: 'call', fn: () => (S.outs >= 3 ? afterPlay() : next()) });
+          const finish = () => {
+            S.cs = null;
+            S.runners = S.runners.filter((x) => x !== r);
+            if (wasStrikeout) { S.outs++; sfx.out(); showMsg('삼진 더블아웃!', `${S.outs} 아웃`, { color: '#ff8c8c' }); }
+            else recordOutKeepBatter(close ? 'VAR 판독: 도루 실패!' : '도루 저지!');
+            pushSteps({ type: 'wait', dur: 1.0 }, { type: 'call', fn: () => { S.bump = null; r.stealing = false; S.outs >= 3 ? afterPlay() : next(); } });
+          };
+          if (close) return finish();
+          // VAR이 아니면 태그 장면 클로즈업 컷
+          S.cs = { t: 0, dur: 1.9, base: st.to, team: batTeam() };
+          sfx.out();
+          pushSteps({ type: 'wait', dur: 1.9 }, { type: 'call', fn: finish });
         },
         () => {
-          r.frozen = false; r.pos = r.target; r.base = r.target; r.rate = null;
+          r.frozen = false; r.pos = r.target; r.base = r.target; r.rate = null; r.stealing = false;
+          S.bump.call = 'safe'; S.bump.t = 0;
           excite(bs, 1, '도루 성공!!');
           showMsg(Math.abs(margin) < CLOSE ? 'VAR 판독: 세이프!' : '도루 성공!', '', { color: '#7ee081', dur: 1.1 });
-          pushSteps({ type: 'wait', dur: 0.6 }, { type: 'call', fn: next });
+          pushSteps({ type: 'wait', dur: 1.0 }, { type: 'call', fn: () => { S.bump = null; next(); } });
         }));
     } },
   ]);
@@ -1222,6 +1322,7 @@ function scoreRun(r) {
 
 function afterPlay() {
   S.closeHold = false;
+  S.bump = null; S.cs = null;
   S.bunt = false; S.stealReq = false; S.steal = null;
   for (const r of S.runners) { r.rate = null; r.frozen = false; }
   S.post = null;
@@ -1285,7 +1386,7 @@ function update(dt) {
       if (f.diving && f.poseT > 0.9) { setPose(f, null); f.diving = false; } // 놓친 다이빙 후 일어남
       f.moving = false; continue;
     }
-    if (['catch', 'throw', 'stretch'].includes(f.pose) && !f.target) { f.moving = false; if (f.pose === 'throw' && f.poseT > 0.45) setPose(f, null); continue; }
+    if (['catch', 'throw', 'stretch', 'tag'].includes(f.pose) && !f.target) { f.moving = false; if (f.pose === 'throw' && f.poseT > 0.45) setPose(f, null); continue; }
     const tgt = f.target || f.home;
     const d = dist(f, tgt);
     const sp = f.target ? f.speed : 26;
@@ -1311,6 +1412,8 @@ function update(dt) {
   if (S.screen !== 'play') return;
 
   if (S.var) S.var.t += dt;
+  if (S.cs) S.cs.t += dt;
+  if (S.bump) S.bump.t += dt;
   if (S.steal) { S.steal.t += dt; if (S.steal.t > 0.45 && S.steal.runner.frozen) S.steal.runner.frozen = false; }
   const br = S.batterRunner;
   if (br && !S.var && (S.phase === 'flight' || S.phase === 'post')) {
@@ -1550,7 +1653,7 @@ function render() {
   for (const p of S.particles) if (!(p.delay > 0)) R(p.x, p.y, 2, 2, p.c);
   if (!close) for (const b of S.bubbles) drawBubble(b);
   drawHUD();
-  if (S.var) drawVAR(); else drawMsg();
+  if (S.var) drawVAR(); else if (S.cs) drawCaught(); else drawMsg();
   if (S.cut > 0) { G.fillStyle = `rgba(0,0,0,${Math.min(1, S.cut / 0.12)})`; G.fillRect(0, 0, W, HH); }
 }
 
@@ -1571,12 +1674,15 @@ function renderWide() {
     const seg = Math.min(3, Math.floor(r.pos)), fr = r.pos - seg;
     const a = BASES[seg], b = BASES[seg + 1];
     const x = lerp(a.x, b.x, fr) + 3, y = lerp(a.y, b.y, fr) + 1;
-    actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, running: r.pos < r.target }) });
+    const slide = r.stealing && r.target - r.pos < 0.3;
+    if (slide) actors.push({ y, draw: () => drawSlider(x, y, batT, Math.sign(b.x - a.x) || -1) });
+    else actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, running: r.pos < r.target }) });
   }
   if (S.batterRunner) {
     const x = lerp(HP.x, B1.x, S.batterRunner.pos) + 3, y = lerp(HP.y, B1.y, S.batterRunner.pos) + 1;
     actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, running: true }) });
   }
+  if (S.bump) actors.push({ y: S.bump.y, draw: () => drawBaseUmp(S.bump.x, S.bump.y, S.bump.call, S.bump.t) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
 
   if (pitcherIdle()) drawPitcher(fieldT, S.screen === 'attract' ? Math.min(1, S.pitcherP) : S.pitcherP);
