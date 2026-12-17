@@ -37,6 +37,8 @@ const ZONE = { x0: 194, x1: 206, y0: 186, y1: 198 };
 const WALL_Y = 52;
 const LEAD = 0.07; // 버튼을 누른 뒤 배트가 공에 닿기까지 걸리는 시간
 const INNINGS = 5;
+const WINDUP = 0.85; // 투구 동작 시간
+const RUN_SPEED = 1.15; // 주자 속도 (베이스/초)
 
 // 관중석 (좌: 3루 / 우: 1루) — 왼쪽 기준으로 만들고 오른쪽은 좌우 반전
 const SU = { x: 138 / Math.hypot(138, 166), y: 166 / Math.hypot(138, 166) };
@@ -348,6 +350,73 @@ function smallPlayer(x, y, team, o = {}) {
   if (o.helmet) R(x - 1, y - 11, 3, 2, team.main);
 }
 
+// 수비수: 자세(pose)에 따라 다르게 그림 — 준비/달리기/다이빙/점프/포구/송구/베이스 커버
+function drawFielder(f, team) {
+  const x = Math.round(f.x), y = Math.round(f.y);
+  const main = team.main, GL = '#7b4a1e', SH = '#151515', PA = '#eeeeee';
+  const pose = f.pose || (f.moving ? 'run' : 'ready');
+  const t = f.poseT || 0;
+  G.fillStyle = 'rgba(0,0,0,0.28)'; G.fillRect(x - 3, y, 7, 1); // 그림자
+
+  if (pose === 'dive') {
+    const d = f.dir || 1;
+    const air = t < 0.25 ? Math.round(Math.sin((t / 0.25) * Math.PI) * 3) : 0;
+    const yy = y - 1 - air;
+    const rr = (dx, dy, w, h, c) => (d > 0 ? R(x + dx, yy + dy, w, h, c) : R(x - dx - w + 1, yy + dy, w, h, c));
+    rr(-8, -2, 1, 2, SH); rr(-7, -2, 3, 2, PA);
+    rr(-4, -3, 6, 3, main); rr(-2, -3, 2, 1, team.accent);
+    rr(2, -4, 3, 3, SKIN); rr(2, -5, 3, 1, main);
+    rr(5, -3, 3, 1, main); rr(8, -4, 2, 2, GL);
+    if (f.hasBall) rr(9, -4, 1, 1, '#ffffff');
+    if (t < 0.4 && air === 0) { R(x - 6 * d, y, 2, 1, '#d8b080'); R(x - 9 * d, y - 1, 1, 1, '#d8b080'); } // 흙먼지
+    return;
+  }
+  if (pose === 'ready') {
+    const bob = Math.sin(S.time * 5 + x) > 0.6 ? -1 : 0;
+    const yy = y + bob;
+    R(x - 4, y - 1, 2, 1, SH); R(x + 3, y - 1, 2, 1, SH);
+    R(x - 3, yy - 3, 2, 2, PA); R(x + 2, yy - 3, 2, 2, PA);
+    R(x - 2, yy - 6, 5, 3, main);
+    R(x - 1, yy - 9, 3, 3, SKIN); R(x - 1, yy - 10, 3, 1, main); R(x - 2, yy - 9, 1, 1, team.accent);
+    R(x - 3, yy - 5, 1, 2, main); R(x + 3, yy - 5, 1, 2, main);
+    R(x + 2, yy - 4, 2, 2, GL);
+    return;
+  }
+  let lift = 0;
+  if (pose === 'jump') lift = Math.max(0, Math.round(Math.sin(clamp(t / 0.55, 0, 1) * Math.PI) * 6));
+  const yy = y - lift;
+  const run = pose === 'run';
+  const step = Math.sin(S.time * 22) > 0;
+  R(x - 2, yy - 1, 2, 1, SH); R(x + 1, yy - 1, 2, 1, SH);
+  if (pose === 'stretch') { R(x - 5, yy - 2, 4, 1, PA); R(x + 2, yy - 2, 4, 1, PA); R(x + 5, yy - 1, 1, 1, SH); }
+  else if (run && step) { R(x - 3, yy - 3, 2, 2, PA); R(x + 2, yy - 3, 2, 2, PA); }
+  else { R(x - 2, yy - 3, 2, 2, PA); R(x + 1, yy - 3, 2, 2, PA); }
+  const by = pose === 'stretch' ? 1 : 0;
+  R(x - 2, yy - 7 + by, 5, 4, main); R(x - 1, yy - 6 + by, 2, 2, team.accent);
+  R(x - 1, yy - 10 + by, 3, 3, SKIN); R(x - 1, yy - 11 + by, 3, 1, main); R(x - 2, yy - 10 + by, 1, 1, team.accent);
+  if (run) {
+    // 팔을 힘차게 흔들며 달리기
+    if (step) { R(x - 3, yy - 9, 1, 3, main); R(x + 3, yy - 6, 1, 2, main); R(x + 3, yy - 5, 2, 2, GL); }
+    else { R(x - 3, yy - 6, 1, 2, main); R(x + 3, yy - 9, 1, 3, main); R(x + 3, yy - 10, 2, 2, GL); }
+  } else if (pose === 'jump') {
+    R(x - 3, yy - 7, 1, 3, main); R(x + 3, yy - 13, 1, 5, main); R(x + 3, yy - 15, 2, 2, GL);
+    if (f.hasBall) R(x + 4, yy - 15, 1, 1, '#ffffff');
+  } else if (pose === 'throw') {
+    if (t < 0.18) { line(x - 2, yy - 7, x - 5, yy - 12, main); R(x - 6, yy - 13, 1, 1, '#ffffff'); }
+    else line(x + 2, yy - 7, x + 6, yy - 8, main);
+    R(x + 3, yy - 6, 2, 2, GL);
+  } else if (pose === 'stretch') {
+    const d = f.dir || -1;
+    line(x, yy - 5, x + d * 6, yy - 7, main); R(x + d * 7 - 1, yy - 8, 2, 2, GL);
+    if (f.hasBall) R(x + d * 7, yy - 8, 1, 1, '#ffffff');
+  } else { // catch / 기본
+    R(x - 3, yy - 7, 1, 3, main); R(x + 3, yy - 7, 1, 2, main);
+    R(x + 1, yy - 7, 2, 2, GL);
+    if (f.hasBall) R(x + 2, yy - 7, 1, 1, '#ffffff');
+  }
+  if (pose === 'jump') { G.fillStyle = 'rgba(0,0,0,0.28)'; G.fillRect(x - 3, y, 7, 1); }
+}
+
 function drawPitcher(team, p) {
   const x = MOUND.x, y = MOUND.y;
   const kick = p > 0.25 && p < 0.65;
@@ -434,7 +503,7 @@ function startGame() {
 
 function startHalf() {
   S.outs = 0; S.balls = 0; S.strikes = 0; S.runners = []; S.flight = null; S.ball = null;
-  S.closeHold = false; S.impact = null;
+  S.closeHold = false; S.impact = null; S.post = null;
   S.line[batKey()][S.inning - 1] = 0;
   S.batterVisible = true; S.batterP = -1;
   for (const f of S.fielders) { f.x = f.home.x; f.y = f.home.y; f.target = null; }
@@ -442,7 +511,7 @@ function startHalf() {
   showMsg(label, userBatting() ? '공격! 공이 오면 타이밍 맞춰 스윙' : '수비! 구종 고르고 클릭해서 투구', { dur: 2 });
   S.ex[sideOf(batKey())] += 0.5;
   sfx.charge();
-  setPhase('between', 2.1);
+  setPhase('between', 2.6);
 }
 
 function nextBatter() { S.balls = 0; S.strikes = 0; S.batterVisible = true; S.batterP = -1; }
@@ -453,12 +522,12 @@ const aimPos = () => ({ x: 200 + 9.5 * Math.sin(S.time * 1.25), y: 192 + 8.5 * M
 
 function makePitch(type, to) {
   const spec = {
-    fast: { v: [138, 152], dur: 0.62, brk: 0, drop: 0 },
-    curve: { v: [112, 124], dur: 0.84, brk: -10, drop: -8 },
-    change: { v: [122, 132], dur: 0.78, brk: 4, drop: -3 },
+    fast: { v: [138, 152], dur: 0.9, brk: 0, drop: 0 },
+    curve: { v: [112, 124], dur: 1.15, brk: -10, drop: -8 },
+    change: { v: [122, 132], dur: 1.05, brk: 4, drop: -3 },
   }[type];
   const speed = Math.round(rand(spec.v[0], spec.v[1]));
-  const dur = spec.dur - (type === 'fast' ? (speed - 138) * 0.004 : 0);
+  const dur = spec.dur - (type === 'fast' ? (speed - 138) * 0.005 : 0);
   S.pitch = { type, speed, dur, to, from: { ...REL }, brk: spec.brk, drop: spec.drop, t: 0, inZone: inZone(to) };
   S.swing = null;
   S.ball = null;
@@ -482,33 +551,33 @@ function cpuPitch() {
 
 function userContact(diff, zoneOk) {
   const ad = Math.abs(diff);
-  let tier = ad < 0.035 ? 3 : ad < 0.075 ? 2 : ad < 0.13 ? 1 : 0;
+  let tier = ad < 0.04 ? 3 : ad < 0.085 ? 2 : ad < 0.14 ? 1 : 0;
   if (!zoneOk) tier = Math.max(0, tier - 1);
   if (tier === 0) return { kind: 'miss' };
   let a = clamp(diff / 0.11, -1.4, 1.4) + rand(-0.15, 0.15);
   const r = Math.random();
   if (tier === 1 && r < 0.45) return { kind: 'FOUL', a: Math.abs(a) > 1 ? a : (a < 0 ? -1 : 1) * rand(1.1, 1.4) };
   if (Math.abs(a) > 1) return { kind: 'FOUL', a };
-  if (tier === 3) return { kind: r < 0.38 ? 'HR' : r < 0.62 ? '2B' : r < 0.7 ? '3B' : '1B', a };
-  if (tier === 2) return { kind: r < 0.06 ? 'HR' : r < 0.2 ? '2B' : r < 0.55 ? '1B' : r < 0.78 ? 'FO' : 'GO', a };
+  if (tier === 3) return { kind: r < 0.26 ? 'HR' : r < 0.5 ? '2B' : r < 0.57 ? '3B' : r < 0.9 ? '1B' : 'FO', a };
+  if (tier === 2) return { kind: r < 0.04 ? 'HR' : r < 0.16 ? '2B' : r < 0.48 ? '1B' : r < 0.74 ? 'FO' : 'GO', a };
   return { kind: r < 0.6 ? '1B' : r < 0.8 ? 'GO' : 'FO', a };
 }
 
 function cpuDecide(p) {
   const d = Math.max(Math.abs((p.to.x - 200) / 6), Math.abs((p.to.y - 192) / 6));
   const recent = S.history.slice(-3).filter((t) => t === p.type).length;
-  const guess = Math.random() < 0.22 + recent * 0.2;
+  const guess = Math.random() < 0.32 + recent * 0.2;
   S.history.push(p.type);
-  if (Math.random() > (p.inZone ? 0.72 : 0.3)) return null;
-  let contactP = p.inZone ? 0.84 - 0.32 * Math.min(d, 1) : 0.32;
-  if (guess) contactP += 0.1; else if (p.type !== 'fast') contactP -= 0.1;
+  if (Math.random() > (p.inZone ? 0.78 : 0.3)) return null;
+  let contactP = p.inZone ? 0.92 - 0.25 * Math.min(d, 1) : 0.4;
+  if (guess) contactP += 0.08; else if (p.type !== 'fast') contactP -= 0.06;
   let res;
   if (Math.random() > contactP) res = { kind: 'miss' };
-  else if (Math.random() < 0.32) res = { kind: 'FOUL', a: (Math.random() < 0.5 ? -1 : 1) * rand(1.1, 1.4) };
+  else if (Math.random() < 0.27) res = { kind: 'FOUL', a: (Math.random() < 0.5 ? -1 : 1) * rand(1.1, 1.4) };
   else {
-    const q = Math.random() + (guess ? 0.12 : 0) + (p.inZone ? (1 - Math.min(d, 1)) * 0.15 - 0.05 : -0.25);
+    const q = Math.random() + (guess ? 0.14 : 0) + (p.inZone ? (1 - Math.min(d, 1)) * 0.2 : -0.2);
     const a = rand(-0.9, 0.9);
-    res = q > 1.05 ? { kind: 'HR', a } : q > 0.93 ? { kind: Math.random() < 0.15 ? '3B' : '2B', a } : q > 0.7 ? { kind: '1B', a } : { kind: Math.random() < 0.5 ? 'GO' : 'FO', a };
+    res = q > 1.06 ? { kind: 'HR', a } : q > 0.92 ? { kind: Math.random() < 0.15 ? '3B' : '2B', a } : q > 0.62 ? { kind: '1B', a } : { kind: Math.random() < 0.5 ? 'GO' : 'FO', a };
   }
   const err = res.kind === 'miss' ? (Math.random() < 0.5 ? -1 : 1) * rand(0.09, 0.16) : rand(-0.03, 0.03);
   return { contactAt: p.dur + err, res, cpu: true, animated: false, done: false };
@@ -555,12 +624,20 @@ function landing(a, frac, extra = 0) {
   return { x: HP.x + Math.cos(th) * d, y: HP.y + Math.sin(th) * d };
 }
 
+const PACE = 1.35; // 타구 비행 시간 배율 (클수록 느긋하게)
+const byRole = (r) => S.fielders.find((f) => f.role === r);
+function setPose(f, pose, extra = {}) { f.pose = pose; f.poseT = 0; Object.assign(f, extra); }
+function shortOf(f, to, by) {
+  const d = dist(f, to) || 1;
+  return { x: to.x - ((to.x - f.x) / d) * by, y: to.y - ((to.y - f.y) / d) * by };
+}
+
 function startFlight(res) {
   const from = { ...S.ballNow };
   let to, h, dur, a = res.a ?? 0;
   switch (res.kind) {
     case 'GO': a = clamp(a, -0.85, 0.85); to = landing(a, 0, rand(30, 44)); h = 3; dur = 0.55; break;
-    case 'FO': to = landing(a, rand(0.55, 0.85)); h = rand(45, 60); dur = 1.5; break;
+    case 'FO': to = landing(a, rand(0.5, 0.88)); h = rand(45, 60); dur = 1.5; break;
     case '1B': to = landing(a, rand(0.38, 0.55)); h = 12; dur = 0.75; break;
     case '2B': to = landing(a, rand(0.82, 0.95)); h = 24; dur = 1.05; break;
     case '3B': a = (a < 0 ? -1 : 1) * rand(0.75, 0.95); to = landing(a, 0.97); h = 26; dur = 1.2; break;
@@ -571,23 +648,52 @@ function startFlight(res) {
       h = 40; dur = 1.0; res.side = side;
     }
   }
-  let fielder = null;
-  if (!['HR', 'FOUL'].includes(res.kind)) {
+  dur *= PACE;
+  const k = res.kind;
+  let fielder = null, cover = null;
+  if (!['HR', 'FOUL'].includes(k)) {
     fielder = S.fielders.reduce((best, f) => (dist(f, to) < dist(best, to) ? f : best), S.fielders[0]);
-    fielder.target = { ...to };
-    fielder.speed = res.kind === 'FO' || res.kind === 'GO' ? Math.max(40, dist(fielder, to) / (dur - 0.05)) : 38;
+    const d = dist(fielder, to);
+    fielder.dir = Math.sign(to.x - fielder.x) || 1;
+    if (k === 'FO') {
+      fielder.plan = d > 40 ? 'dive' : to.y < 76 ? 'jump' : 'catch';
+      fielder.target = fielder.plan === 'dive' ? shortOf(fielder, to, 9) : { ...to };
+      fielder.speed = Math.max(22, dist(fielder, fielder.target) / (dur * 0.85));
+    } else if (k === 'GO') {
+      fielder.plan = d > 15 ? 'dive' : 'field';
+      fielder.target = fielder.plan === 'dive' ? shortOf(fielder, to, 8) : { ...to };
+      fielder.speed = Math.max(22, dist(fielder, fielder.target) / (dur * 0.9));
+      cover = fielder.role === '1B' ? byRole('2B') : byRole('1B');
+      cover.target = { x: B1.x - 3, y: B1.y }; cover.speed = 45; cover.dir = -1;
+    } else {
+      fielder.plan = 'chase';
+      fielder.target = { ...to }; fielder.speed = 34;
+      cover = fielder.role === 'SS' ? byRole('2B') : byRole('SS');
+      cover.target = { x: B2.x + 3, y: B2.y + 1 }; cover.speed = 40;
+      // 안타성 타구에 몸을 날려보는 내야수 (아깝게 놓침)
+      if (k === '1B' || k === '2B') {
+        const pp = { x: lerp(from.x, to.x, 0.32), y: lerp(from.y, to.y, 0.32) };
+        const inf = S.fielders.filter((f) => ['1B', '2B', 'SS', '3B'].includes(f.role) && f !== fielder && f !== cover)
+          .reduce((b, f) => (!b || dist(f, pp) < dist(b, pp) ? f : b), null);
+        if (inf && dist(inf, pp) < 30) {
+          inf.target = shortOf(inf, pp, 7); inf.speed = 55; inf.diveAt = dur * 0.26;
+          inf.dir = Math.sign(pp.x - inf.x) || 1;
+        }
+      }
+    }
   }
-  S.flight = { res, from, to, h, dur, t: 0, fielder, throwT: -1 };
-  S.batterVisible = res.kind === 'FOUL';
-  if (res.kind !== 'FOUL') {
-    // 타자는 1루로 달리기 시작 (안타가 아니면 1루 앞에서 아웃 처리)
-    S.batterRunner = { pos: 0 };
-  }
+  S.flight = { res, from, to, h, dur, t: 0, fielder, cover };
+  S.batterVisible = k === 'FOUL';
+  if (k !== 'FOUL') S.batterRunner = { pos: 0, speed: k === 'GO' ? 0.62 : 0.8 };
   setPhase('flight');
 }
 
+// 단타는 2루 주자가 홈까지, 2루타는 1루 주자가 홈까지 (득점이 더 잘 나도록)
 function advance(n, team) {
-  for (const r of S.runners) r.target = Math.min(4, r.base + n);
+  for (const r of S.runners) {
+    const extra = (n === 1 && r.base >= 2) || (n === 2 && r.base >= 1) ? 1 : 0;
+    r.target = Math.min(4, r.base + n + extra);
+  }
   S.runners.push({ base: 0, pos: S.batterRunner ? S.batterRunner.pos : 0, target: n, team });
   S.batterRunner = null;
 }
@@ -595,6 +701,111 @@ function walk(team) {
   const occ = (b) => S.runners.find((r) => r.base === b);
   if (occ(1)) { if (occ(2)) { if (occ(3)) occ(3).target = 4; occ(2).target = 3; } occ(1).target = 2; }
   S.runners.push({ base: 0, pos: 0, target: 1, team });
+}
+
+// --- 플레이 후속 동작 (포구 → 송구 등)을 순서대로 실행
+function runPost(steps) { S.post = { steps, i: 0, t: 0 }; }
+function updatePost(dt) {
+  const P = S.post;
+  if (!P) return;
+  const st = P.steps[P.i];
+  if (!st) { S.post = null; return; }
+  P.t += dt;
+  let done = false;
+  if (st.type === 'wait') done = P.t >= st.dur;
+  else if (st.type === 'call') { st.fn(); done = true; }
+  else if (st.type === 'roll') {
+    if (S.ball) { S.ball.x += st.vx * dt; S.ball.y = Math.max(WALL_Y + 3, S.ball.y + st.vy * dt); }
+    done = P.t >= st.dur;
+  } else if (st.type === 'chase') {
+    const f = st.f;
+    if (S.ball) { f.target = { x: S.ball.x, y: S.ball.y + 1 }; f.speed = 40; }
+    if (!S.ball || dist(f, f.target) < 2.5) { f.hasBall = true; S.ball = null; f.target = null; done = true; }
+  } else if (st.type === 'throw') {
+    const { from, to } = st;
+    if (!st.started) {
+      st.started = true; from.hasBall = false; setPose(from, 'throw');
+      if (to.role === '1B' || st.stretch) setPose(to, 'stretch', { dir: Math.sign(from.x - to.x) || -1 });
+      st.a = { x: from.x, y: from.y - 7 };
+    }
+    const u = Math.min(1, P.t / st.dur);
+    const b = { x: to.x, y: to.y - 7 };
+    const arc = Math.min(14, dist(st.a, b) * 0.12);
+    S.ball = { x: lerp(st.a.x, b.x, u), y: lerp(st.a.y, b.y, u) - 4 * u * (1 - u) * arc, sx: lerp(st.a.x, b.x, u), sy: lerp(st.a.y + 7, b.y + 7, u), r: 1 };
+    if (u >= 1) { S.ball = null; to.hasBall = true; done = true; }
+  }
+  if (done) { P.i++; P.t = 0; }
+}
+
+function onFlightLanded() {
+  const f = S.flight, k = f.res.kind, fl = f.fielder;
+  const bk = batKey(), team = batTeam();
+  const bs = sideOf(bk), fs = sideOf(bk === 'my' ? 'opp' : 'my');
+  if (k === 'FOUL') {
+    excite(f.res.side, 0.4, '잡았다!');
+    S.flight = null;
+    return resolveCount('foul');
+  }
+  if (k === 'FO') {
+    S.ball = null; S.flight = null; fl.hasBall = true; fl.target = null;
+    let text = '플라이 아웃';
+    if (fl.plan === 'dive') { if (fl.pose !== 'dive') setPose(fl, 'dive'); text = '다이빙 캐치!!'; excite(fs, 1, '호수비!!'); }
+    else if (fl.plan === 'jump') { text = '점프 캐치!'; excite(fs, 0.8, '나이스 캐치!'); }
+    else setPose(fl, 'catch');
+    recordOut(text);
+    const cut = ['SS', '2B'].map(byRole).reduce((b, x) => (dist(x, fl) < dist(b, fl) ? x : b));
+    runPost([
+      { type: 'wait', dur: 0.6 },
+      { type: 'call', fn: () => setPose(fl, null) },
+      { type: 'throw', from: fl, to: cut, dur: 0.7 },
+      { type: 'wait', dur: 0.3 },
+      { type: 'call', fn: afterPlay },
+    ]);
+    return setPhase('post');
+  }
+  if (k === 'GO') {
+    S.ball = null; S.flight = null; fl.hasBall = true; fl.target = null;
+    const dive = fl.plan === 'dive';
+    if (!dive) setPose(fl, 'catch'); else if (fl.pose !== 'dive') setPose(fl, 'dive');
+    runPost([
+      { type: 'wait', dur: dive ? 0.55 : 0.25 },
+      { type: 'call', fn: () => setPose(fl, null) },
+      { type: 'throw', from: fl, to: f.cover, dur: 0.5, stretch: true },
+      { type: 'call', fn: () => {
+        if (dive) excite(fs, 0.9, '호수비!!');
+        recordOut(dive ? '호수비! 땅볼 아웃' : '땅볼 아웃');
+      } },
+      { type: 'wait', dur: 0.5 },
+      { type: 'call', fn: afterPlay },
+    ]);
+    return setPhase('post');
+  }
+  const names = { '1B': '안타!', '2B': '2루타!', '3B': '3루타!', HR: '홈런!!' };
+  const n = { '1B': 1, '2B': 2, '3B': 3, HR: 4 }[k];
+  if (k === 'HR') {
+    fireworks(f.to.x, 30);
+    sfx.fanfare();
+    excite(bs, 1.6, '홈런!!!');
+    showMsg('홈런!!', `${team.abbr}의 대포!`, { dur: 2.2, color: '#ff5d8f' });
+    S.ball = null;
+  } else {
+    excite(bs, 0.6 + n * 0.25, names[k]);
+    showMsg(names[k], '', { color: '#7ee081' });
+    S.ball = { x: f.to.x, y: f.to.y };
+    // 공이 조금 더 굴러가고, 외야수가 쫓아가 주워서 2루로 송구
+    const d = dist(f.from, f.to) || 1;
+    const roll = k === '1B' ? 14 : 8;
+    runPost([
+      { type: 'roll', dur: 0.5, vx: ((f.to.x - f.from.x) / d) * roll * 2, vy: ((f.to.y - f.from.y) / d) * roll * 2 },
+      { type: 'chase', f: fl },
+      { type: 'wait', dur: 0.15 },
+      { type: 'throw', from: fl, to: f.cover, dur: 0.8 },
+    ]);
+  }
+  sfx.cheer(k === 'HR' ? 1.5 : 0.8);
+  advance(n, team);
+  S.flight = null;
+  setPhase('running');
 }
 
 function recordOut(text) {
@@ -638,37 +849,7 @@ function resolveCount(kind) {
     showMsg(look ? '스트라이크!' : '헛스윙!', sub, { big: false, color: '#ffd23f', dur: 1 });
   }
   S.closeHold = true; // 같은 타석이 이어지면 클로즈업 유지
-  setPhase('between', 0.9);
-}
-
-function onFlightLanded() {
-  const f = S.flight, k = f.res.kind;
-  const bk = batKey(), team = batTeam();
-  const bs = sideOf(bk);
-  if (k === 'FOUL') {
-    excite(f.res.side, 0.4, '잡았다!');
-    S.flight = null;
-    return resolveCount('foul');
-  }
-  if (k === 'FO') { S.ball = null; S.flight = null; recordOut('플라이 아웃'); return afterPlay(); }
-  if (k === 'GO') { f.throwT = 0; return; } // 1루 송구 애니메이션 후 아웃
-  const names = { '1B': '안타!', '2B': '2루타!', '3B': '3루타!', HR: '홈런!!' };
-  const n = { '1B': 1, '2B': 2, '3B': 3, HR: 4 }[k];
-  if (k === 'HR') {
-    fireworks(f.to.x, 30);
-    sfx.fanfare();
-    excite(bs, 1.6, '홈런!!!');
-    showMsg('홈런!!', `${team.abbr}의 대포!`, { dur: 2.2, color: '#ff5d8f' });
-    S.ball = null;
-  } else {
-    excite(bs, 0.6 + n * 0.25, names[k]);
-    showMsg(names[k], '', { color: '#7ee081' });
-    S.ball = { x: f.to.x, y: f.to.y };
-  }
-  sfx.cheer(k === 'HR' ? 1.5 : 0.8);
-  advance(n, team);
-  S.flight = null;
-  setPhase('running');
+  setPhase('between', 1.3);
 }
 
 function scoreRun(r) {
@@ -681,6 +862,7 @@ function scoreRun(r) {
 
 function afterPlay() {
   S.closeHold = false;
+  S.post = null;
   // 끝내기 체크
   if (S.half === 'bottom' && S.inning >= INNINGS && S.score.my > S.score.opp) {
     showMsg('끝내기!!', `${S.my.abbr} 승리!`, { dur: 2.5, color: '#ff5d8f' });
@@ -689,7 +871,7 @@ function afterPlay() {
   }
   if (S.outs >= 3) return endHalf();
   nextBatter();
-  setPhase('between', 1.1);
+  setPhase('between', 1.5);
 }
 
 function endHalf() {
@@ -698,7 +880,7 @@ function endHalf() {
   if (!topDone && S.inning >= INNINGS) return gameOver(1.6);
   setTimeout(() => showMsg('공수 교대', '', { color: '#ffffff', dur: 1.2 }), 900);
   S.pendingHalf = true;
-  setPhase('change', 2.3);
+  setPhase('change', 2.8);
 }
 
 function gameOver(delay) {
@@ -734,12 +916,20 @@ function update(dt) {
 
   // 수비수 이동
   for (const f of S.fielders) {
+    if (f.pose) f.poseT += dt;
+    if (f.pose === 'dive') {
+      if (f.poseT < 0.25) f.x += f.dir * 28 * dt; // 몸을 날리는 동안 미끄러짐
+      if (f.diving && f.poseT > 0.9) { setPose(f, null); f.diving = false; } // 놓친 다이빙 후 일어남
+      f.moving = false; continue;
+    }
+    if (['catch', 'throw', 'stretch'].includes(f.pose) && !f.target) { f.moving = false; if (f.pose === 'throw' && f.poseT > 0.45) setPose(f, null); continue; }
     const tgt = f.target || f.home;
     const d = dist(f, tgt);
-    const sp = f.target ? f.speed : 30;
+    const sp = f.target ? f.speed : 26;
     if (d > 0.5) { const m = Math.min(d, sp * dt); f.x += ((tgt.x - f.x) / d) * m; f.y += ((tgt.y - f.y) / d) * m; f.moving = true; }
     else f.moving = false;
   }
+  updatePost(dt);
 
   // 타자 스윙 애니메이션
   if (S.batterP >= 0) {
@@ -757,18 +947,19 @@ function update(dt) {
   }
   if (S.screen !== 'play') return;
 
+  if (S.batterRunner && (S.phase === 'flight' || S.phase === 'post')) S.batterRunner.pos = Math.min(0.95, S.batterRunner.pos + dt * S.batterRunner.speed);
   switch (S.phase) {
     case 'between':
       if (S.pt > 0.4) S.pitcherP = 0;
       if (S.pt >= S.wait) {
-        S.fielders.forEach((f) => (f.target = null));
-        S.ball = null;
+        S.fielders.forEach((f) => Object.assign(f, { target: null, pose: null, plan: null, hasBall: false, diveAt: null, diving: false }));
+        S.ball = null; S.post = null;
         if (userBatting()) cpuPitch(); else setPhase('aim');
       }
       break;
     case 'windup':
-      S.pitcherP = S.pt / 0.55;
-      if (S.pt >= 0.55) { S.pitcherP = 1; S.pitch.t = 0; setPhase('pitch'); }
+      S.pitcherP = S.pt / WINDUP;
+      if (S.pt >= WINDUP) { S.pitcherP = 1; S.pitch.t = 0; setPhase('pitch'); }
       break;
     case 'pitch': {
       const p = S.pitch;
@@ -797,15 +988,11 @@ function update(dt) {
     }
     case 'flight': {
       const f = S.flight;
-      if (S.batterRunner) S.batterRunner.pos = Math.min(1, S.batterRunner.pos + dt * 1.3);
-      if (f.throwT >= 0) {
-        f.throwT += dt / 0.35;
-        const fl = f.fielder;
-        S.ball = { x: lerp(fl.x, B1.x, Math.min(1, f.throwT)), y: lerp(fl.y - 6, B1.y - 6, Math.min(1, f.throwT)) - Math.sin(Math.min(1, f.throwT) * Math.PI) * 6 };
-        if (f.throwT >= 1) { S.ball = null; S.flight = null; recordOut('땅볼 아웃'); afterPlay(); }
-        break;
-      }
       f.t += dt;
+      const rem = f.dur - f.t, fl = f.fielder;
+      if (fl && fl.plan === 'dive' && rem < 0.25 && fl.pose !== 'dive') { setPose(fl, 'dive'); fl.target = null; }
+      if (fl && fl.plan === 'jump' && rem < 0.3 && fl.pose !== 'jump') setPose(fl, 'jump');
+      for (const x of S.fielders) if (x.diveAt != null && f.t >= x.diveAt) { x.diveAt = null; x.target = null; x.diving = true; setPose(x, 'dive'); }
       const u = Math.min(1, f.t / f.dur);
       S.ball = { x: lerp(f.from.x, f.to.x, u), y: lerp(f.from.y, f.to.y, u) - f.h * 4 * u * (1 - u), sx: lerp(f.from.x, f.to.x, u), sy: lerp(f.from.y, f.to.y, u), r: f.res.kind === 'HR' ? Math.max(0.6, 2 - u * 1.4) : 1.5 };
       if (u >= 1) onFlightLanded();
@@ -814,13 +1001,15 @@ function update(dt) {
     case 'running': {
       let moving = false;
       for (const r of S.runners) {
-        if (r.pos < r.target) { r.pos = Math.min(r.target, r.pos + dt * 1.7); moving = true; r.base = Math.floor(r.pos); }
+        if (r.pos < r.target) { r.pos = Math.min(r.target, r.pos + dt * RUN_SPEED); moving = true; r.base = Math.floor(r.pos); }
       }
       for (const r of S.runners.filter((r) => r.pos >= 4)) scoreRun(r);
       S.runners = S.runners.filter((r) => r.pos < 4);
-      if (!moving && S.pt > 0.6) afterPlay();
+      if (!moving && !S.post && S.pt > 0.8) afterPlay();
       break;
     }
+    case 'post':
+      break;
     case 'change':
       if (S.pt >= S.wait) {
         if (S.half === 'top') S.half = 'bottom'; else { S.half = 'top'; S.inning++; }
@@ -980,7 +1169,7 @@ function renderWide() {
 
   // 수비수 / 주자 (y 순서로)
   const actors = [];
-  for (const f of S.fielders) actors.push({ y: f.y, draw: () => smallPlayer(f.x, f.y, fieldT, { glove: true, running: f.moving }) });
+  for (const f of S.fielders) actors.push({ y: f.y, draw: () => drawFielder(f, fieldT) });
   for (const r of S.runners) {
     const seg = Math.min(3, Math.floor(r.pos)), fr = r.pos - seg;
     const a = BASES[seg], b = BASES[seg + 1];
