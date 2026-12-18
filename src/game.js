@@ -466,6 +466,16 @@ function drawLeader(side) {
 }
 
 const CHEERS = (t) => [`${t.abbr} 파이팅!`, '가자!!', `최강 ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!'];
+// 응원석 한쪽이 다 같이 "OO 화이팅!" (말풍선 + 소리)
+function chant(side) {
+  const team = side === 'R' ? S.my : S.opp;
+  const text = `${team.abbr} 화이팅!`;
+  S.ex[side] = Math.min(1.6, S.ex[side] + 0.7);
+  S.bubbles = S.bubbles.filter((b) => b.side !== side);
+  for (let i = 0; i < 3; i++) addBubble(side, text);
+  sfx.chant(team.abbr, side === 'R');
+}
+
 function addBubble(side, text) {
   if (S.bubbles.filter((b) => b.side === side).length >= 3) return;
   const cands = S.fans.filter((f) => f.side === side && !f.hidden && f.y > 100 && f.y < 230);
@@ -1616,6 +1626,14 @@ function update(dt) {
     S.ex[s] = Math.max(base, S.ex[s] - dt * 0.35);
   }
   sfx.setCrowd(Math.max(S.ex.L, S.ex.R) / 1.6);
+  // 간헐적인 응원 구호 "OO 화이팅!"
+  if (S.screen === 'play' && !S.brawl && !S.var && !S.cs) {
+    S.chantT = (S.chantT ?? rand(6, 10)) - dt;
+    if (S.chantT <= 0) {
+      S.chantT = rand(14, 22);
+      chant(Math.random() < 0.7 ? sideOf(batKey()) : sideOf(batKey()) === 'L' ? 'R' : 'L');
+    }
+  }
   S.nextWave -= dt;
   if (!S.wave && S.nextWave <= 0) { S.wave = { pos: -20 }; S.nextWave = rand(18, 30); }
   if (S.wave) { S.wave.pos += dt * 170; if (S.wave.pos > 800) S.wave = null; }
@@ -2176,7 +2194,9 @@ function beginMatch(keepTeam) {
   $('intro').classList.remove('hidden');
   S.screen = 'intro';
   S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 };
-  excite('L', 1, `${S.opp.abbr} 파이팅!`); excite('R', 1.2, `${S.my.abbr} 파이팅!`);
+  excite('L', 1, `${S.opp.abbr} 파이팅!`);
+  setTimeout(() => chant('R'), 700); // 경기 시작 전 홈 응원석 구호
+  S.chantT = rand(9, 13);
   sfx.charge();
   setTimeout(() => { $('intro').classList.add('hidden'); startGame(); }, 4200);
 }

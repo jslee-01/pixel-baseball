@@ -38,6 +38,7 @@ export class Sound {
 
   setMuted(m) {
     this.muted = m;
+    if (m && window.speechSynthesis) window.speechSynthesis.cancel();
     if (this.ac) this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ac.currentTime, 0.05);
   }
 
@@ -87,6 +88,55 @@ export class Sound {
   fanfare() {
     [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this._tone(f, 0.16, 'square', 0.09, i * 0.12));
   }
+  // 여러 사람이 동시에 치는 박수 한 번
+  clap(when = 0, power = 1) {
+    if (!this.ac) return;
+    for (let i = 0; i < 4; i++) {
+      const t = this.ac.currentTime + when + Math.random() * 0.025;
+      const src = this.ac.createBufferSource();
+      src.buffer = this.noise;
+      const f = this.ac.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.value = 1100 + Math.random() * 900; f.Q.value = 0.9;
+      const g = this.ac.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.32 * power, t + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+      src.connect(f).connect(g).connect(this.master);
+      src.start(t, Math.random());
+      src.stop(t + 0.1);
+    }
+  }
+
+  // 응원 구호: "OO 화이팅!" 음성(브라우저 한국어 음성) + 함성 + 박수 "짝짝 짝짝짝"
+  chant(name, home = true) {
+    if (!this.ac || this.muted) return;
+    const syn = window.speechSynthesis;
+    const voice = this._koVoice();
+    if (syn && voice) {
+      syn.cancel();
+      const u = new SpeechSynthesisUtterance(`${name}! 화이팅!`);
+      u.lang = 'ko-KR'; u.voice = voice;
+      u.rate = 1.05; u.pitch = home ? 1.25 : 0.85; u.volume = 1;
+      syn.speak(u);
+    } else {
+      // 한국어 음성이 없으면 구호 박자를 나팔 소리로 (OO! 화-이-팅!)
+      [[523, 0], [523, 0.22], [659, 0.55], [659, 0.72], [784, 0.89]].forEach(([f, w]) => this._tone(f, 0.15, 'square', 0.07, w));
+    }
+    this.cheer(0.7);
+    [1.5, 1.7, 2.0, 2.2, 2.4].forEach((w) => this.clap(w)); // 짝짝 짝짝짝
+  }
+
+  _koVoice() {
+    const syn = window.speechSynthesis;
+    if (!syn) return null;
+    if (!this._voice) {
+      const vs = syn.getVoices();
+      this._voice = vs.find((v) => v.lang === 'ko-KR') || vs.find((v) => v.lang && v.lang.startsWith('ko')) || null;
+      if (!this._voice && !this._waiting) { this._waiting = true; syn.addEventListener?.('voiceschanged', () => { this._voice = null; }); }
+    }
+    return this._voice;
+  }
+
   charge() {
     // 응원 나팔 "빰 빰 빰빠밤"
     [392, 392, 392, 523, 659].forEach((f, i) => this._tone(f, 0.14, 'sawtooth', 0.05, [0, 0.25, 0.5, 0.65, 0.8][i]));
