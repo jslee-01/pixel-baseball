@@ -16,6 +16,7 @@ foreach ($t in $texts) {
   $i = 0
   foreach ($v in $variants) {
     $out = Join-Path $raw ("{0}_{1}.wav" -f $t.key, $i)
+    if (Test-Path $out) { $i++; continue }  # 이미 녹음한 건 건너뜀
     $s.SetOutputToWaveFile($out, $fmt)
     $ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ko-KR'><prosody pitch='$($v[0])' rate='$($v[1])' volume='x-loud'>$($t.text)</prosody></speak>"
     $s.SpeakSsml($ssml)

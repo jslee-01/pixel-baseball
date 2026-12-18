@@ -468,10 +468,17 @@ function drawLeader(side) {
 }
 
 const CHEERS = (t) => [`${t.abbr} 파이팅!`, '가자!!', `최강 ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!'];
-// 기본 팀이면 그 팀 떼창 음원 파일 앞부분(team0 → team0_fight.wav 등), 직접 지은 팀 이름이면 null
+// 떼창 음원이 있는 약칭: 기본 10팀 + 토너먼트 랜덤 이름 앞말 20개 + 자주 쓰는 프로야구 약칭 9개 (assets/chant/cN_종류.wav)
+const CHANT_ABBRS = [
+  '번개', '불꽃', '은하', '파도', '숲속', '강철', '구름', '사막', '별빛', '바위',
+  '태풍', '번쩍', '용감', '황금', '은빛', '푸른', '붉은', '검은', '하늘', '바다',
+  '산들', '무적', '달빛', '햇살', '폭풍', '눈꽃', '천둥', '불새', '새벽', '초원',
+  '기아', '삼성', 'LG', '두산', '롯데', '한화', '키움', 'NC', 'KT',
+];
+// 약칭이 목록에 있으면 그 떼창 음원 파일 앞부분(c0 → c0_fight.wav 등), 없으면 null (음성 + 박수)
 function chantKey(team) {
-  const i = TEAMS.findIndex((t) => t.name === team.name);
-  return i >= 0 ? `team${i}` : null;
+  const i = CHANT_ABBRS.indexOf(team.abbr);
+  return i >= 0 ? `c${i}` : null;
 }
 const CHANT_TEXT = {
   fight: (a) => `${a} 화이팅!`,
@@ -490,6 +497,7 @@ function chant(side, kind = 'fight') {
   S.ex[side] = Math.min(1.6, S.ex[side] + 0.7);
   S.bubbles = S.bubbles.filter((b) => b.side !== side);
   for (let i = 0; i < 3; i++) addBubble(side, text);
+  S.lastChant = side;
   sfx.chant(team.abbr, side === 'R', chantKey(team), kind);
 }
 function queueChant(side, kind, delay) { S.chantQ = { side, kind, t: delay }; }
@@ -1460,14 +1468,22 @@ function stealOr(next, wasStrikeout = false) {
   const armC = 175 * (S.defense?.[fieldKey()]?.C || 1);
   const throwDur = clamp(dist(catcher, cover.target) / armC, 0.32, 0.6);
   const transfer = 0.22;
+  // 도루 성공 확률: 발 빠른 주자일수록 ↑, 포수 어깨가 좋을수록 ↓ (평균 주자 약 50%, 준족 약 80%, 느린 주자 약 35%)
+  const spd = r.spd || 1, arm = S.defense?.[fieldKey()]?.C || 1;
+  const pSafe = clamp(0.5 + (spd - 1) * 1.3 - (arm - 1) * 1.0, 0.12, 0.88);
+  const safe = Math.random() < pSafe;
+  // 결과에 맞춰 공이 도착하는 순간과 주자 도착 순간의 차이(초)를 정함. 차이가 작으면 VAR
+  const m = (safe ? -1 : 1) * (Math.random() < 0.2 ? rand(0.02, 0.07) : rand(0.1, 0.28));
+  const arrive = transfer + throwDur;
+  r.rate = Math.max(0.05, r.target - r.pos) / Math.max(0.15, arrive + m);
+  st.decided = { out: !safe, margin: m };
   S.steal = null;
   setPhase('post');
   runPost([
     { type: 'wait', dur: transfer },
     { type: 'throw', from: catcher, to: cover, dur: throwDur },
     { type: 'call', fn: () => {
-      const margin = r.pos >= r.target ? -0.2 : (r.target - r.pos) / r.rate;
-      const out = margin > 0;
+      const { out, margin } = st.decided;
       cover.target = null;
       setPose(cover, 'tag', { dir: Math.sign(r.target === 3 ? B2.x - B3.x : B1.x - B2.x) || 1, hasBall: true });
       sfx.mitt();
@@ -1665,7 +1681,8 @@ function update(dt) {
     if (S.chantT <= 0) {
       S.chantT = rand(9, 15);
       const bat = sideOf(batKey());
-      const side = Math.random() < 0.6 ? bat : bat === 'L' ? 'R' : 'L'; // 상대 응원석도 자주 외침
+      // 지난번과 다른 쪽 응원석이 외치는 게 기본 → 상대 응원석 구호도 고르게 들림
+      const side = S.lastChant ? (Math.random() < 0.8 ? (S.lastChant === 'L' ? 'R' : 'L') : bat) : bat;
       // 앞서고 있으면(3회 이후) 가끔 "OO 승리!", 공격 중이면 "가자 가자 OO!"도
       const k = side === 'R' ? 'my' : 'opp', lead = S.score[k] - S.score[k === 'my' ? 'opp' : 'my'];
       const kinds = ['fight', 'fight', 'best', 'best'];
@@ -1739,6 +1756,7 @@ function update(dt) {
         S.fielders.forEach((f) => Object.assign(f, { target: null, pose: null, plan: null, hasBall: false, diveAt: null, diving: false }));
         S.ball = null; S.post = null; S.var = null;
         for (const r of S.runners) { r.rate = null; r.frozen = false; r.pos = r.target; r.base = r.target; }
+        saveLive(); // 투구마다 경기 상태 저장
         if (userBatting()) cpuPitch(); else setPhase('aim');
       }
       break;
@@ -2300,6 +2318,7 @@ async function loadRecords() {
 
 function beginMatch(keepTeam) {
   sfx.init();
+  clearLive();
   if (!keepTeam) S.my = myTeamFromUI();
   if (S.tourMatch) {
     const me = tourMe(), m = S.tourMatch;
@@ -2328,6 +2347,7 @@ function beginMatch(keepTeam) {
 
 async function finishGame() {
   S.screen = 'end';
+  clearLive();
   updateControls();
   const { my, opp } = S.score;
   const result = my > opp ? 'win' : my < opp ? 'lose' : 'draw';
@@ -2357,12 +2377,64 @@ async function finishGame() {
   }
 }
 
+// ================= 경기 도중 저장 / 이어하기 =================
+// 투구 직전마다 이닝·점수·아웃·볼카운트·주자·타순·라인업을 저장. 다시 들어오면 그 투구 직전부터 이어서.
+const LIVE_KEY = 'pb_live';
+function saveLive() {
+  if (S.screen !== 'play' || S.brawl) return;
+  const L = {
+    v: 1, at: Date.now(), tour: !!S.tourMatch, lvl: S.lvl || 0,
+    my: S.my, opp: S.opp, inning: S.inning, half: S.half, outs: S.outs, balls: S.balls, strikes: S.strikes,
+    score: S.score, line: S.line, order: S.order, roster: S.roster, defense: S.defense, hbpCount: S.hbpCount || 0,
+    runners: S.runners.map((r) => ({ base: r.base, spd: r.spd, k: r.team === S.my ? 'my' : 'opp' })),
+  };
+  try { localStorage.setItem(LIVE_KEY, JSON.stringify(L)); } catch (e) { /* 저장 불가 환경 */ }
+}
+function loadLive() {
+  try {
+    const L = JSON.parse(localStorage.getItem(LIVE_KEY) || 'null');
+    if (L && L.v === 1 && L.my && L.opp && L.roster && L.score) return L;
+  } catch (e) { /* 무시 */ }
+  return null;
+}
+function clearLive() { try { localStorage.removeItem(LIVE_KEY); } catch (e) { /* 무시 */ } }
+function liveSummary(L) {
+  const bases = L.runners.map((r) => r.base).sort().join('·');
+  return `${L.inning}회${L.half === 'top' ? '초' : '말'} ${L.my.abbr} ${L.score.my} : ${L.score.opp} ${L.opp.abbr} · ${L.outs}아웃${bases ? ` · 주자 ${bases}루` : ''}`;
+}
+function resumeLive(L) {
+  sfx.init();
+  for (const id of ['title', 'end', 'tour', 'resume', 'lineup', 'intro']) $(id).classList.add('hidden');
+  S.tourMatch = L.tour && T && T.champion === null ? tourMyMatch() : null;
+  S.lvl = S.tourMatch ? L.lvl : 0;
+  S.my = L.my; S.opp = L.opp;
+  S.inning = L.inning; S.half = L.half; S.score = { ...L.score };
+  S.line = { my: [], opp: [] };
+  S.hbpCount = L.hbpCount; S.brawl = null; S.brawlPending = false;
+  S.history = []; S.pendingEnd = false; S.particles = []; S.bubbles = [];
+  S.roster = L.roster; S.order = { ...L.order }; S.paDone = false; S.defense = L.defense;
+  renderBackground(); genFans();
+  makeFielders();
+  S.screen = 'play';
+  startHalf();
+  // startHalf가 초기화한 것을 저장된 상태로 되돌림
+  S.line = { my: [...L.line.my], opp: [...L.line.opp] };
+  S.outs = L.outs; S.balls = L.balls; S.strikes = L.strikes;
+  S.runners = L.runners.map((r) => ({ base: r.base, pos: r.base, target: r.base, team: r.k === 'my' ? S.my : S.opp, spd: r.spd }));
+  S.batterSpd = curBatter()?.spd ?? rollSpeed();
+  showMsg('이어서!', liveSummary(L), { dur: 2.2 });
+  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t));
+  S.chantQ = null; S.chantT = rand(5, 9);
+  setTimeout(() => chant(sideOf(batKey()), 'go'), 900);
+  updateControls();
+}
+
 // ================= 토너먼트 (내 팀 포함 10팀) =================
 // 와일드카드(4팀 → 2팀, 6팀 부전승) → 8강 → 4강 → 결승. 내 경기만 직접 하고 나머지는 자동 진행.
 // 라운드마다 난이도(S.lvl)가 올라감. 경기 사이마다 localStorage에 저장해 나갔다 와도 이어서 진행.
 const TOUR_KEY = 'pb_tour';
 const ROUND_NAMES = ['와일드카드', '8강', '4강', '결승'];
-const NAME_PRE = ['태풍', '번쩍', '용감한', '황금', '은빛', '푸른', '붉은', '검은', '하늘', '바다', '산들', '무지개', '달빛', '해돋이', '폭풍', '눈꽃', '천둥', '불사조', '새벽', '초원'];
+const NAME_PRE = CHANT_ABBRS.slice(10, 30); // 떼창 음원이 있는 두 글자 앞말
 const NAME_POST = ['호랑이단', '곰돌이스', '늑대스', '상어즈', '매스', '고래스', '표범스', '독수리단', '사자단', '부엉이스', '코뿔소스', '치타스', '펭귄즈', '코끼리스', '여우들', '거북이스', '용사들', '해적단'];
 let T = null; // 진행 중인 토너먼트
 let tourDefaults = []; // 설정 화면의 상대 9팀 (기본 색)
@@ -2534,9 +2606,21 @@ function goTitle() {
 function updateTourBtn() {
   $('tour-btn').textContent = T && T.champion === null ? '🏆 토너먼트 이어하기' : '🏆 토너먼트 (10팀)';
 }
-// 처음 들어왔을 때 진행 중인 토너먼트가 있으면 물어봄
+// 처음 들어왔을 때 하던 경기(우선)나 진행 중인 토너먼트가 있으면 물어봄
+let resumeMode = null;
 function askResume() {
+  const L = loadLive();
+  if (L && (!L.tour || (T && T.champion === null))) {
+    resumeMode = 'live';
+    $('resume-info').textContent = `하던 경기가 저장돼 있어요${L.tour && T ? ` (토너먼트 ${ROUND_NAMES[T.rounds.length - 1]})` : ''} · ${liveSummary(L)}`;
+    $('resume-no').textContent = L.tour ? '이 경기 처음부터' : '새로 시작';
+    $('resume').classList.remove('hidden');
+    return;
+  }
+  if (L) clearLive(); // 이미 끝난 토너먼트의 경기 기록
   if (!T || T.champion !== null) return;
+  resumeMode = 'tour';
+  $('resume-no').textContent = '새로 시작';
   const mm = tourMyMatch();
   const me = tourMe();
   const opp = mm ? T.teams[mm.a === me ? mm.b : mm.a].name : '';
@@ -2590,8 +2674,32 @@ $('tour-draw').onclick = () => tourStart();
 $('tour-play').onclick = () => tourPlayNext();
 $('tour-menu').onclick = () => goTitle();
 $('tour-quit').onclick = () => { if (confirm('토너먼트를 그만두면 저장된 진행 상황이 지워져요. 그만둘까요?')) { tourClear(); goTitle(); } };
-$('resume-yes').onclick = () => showTourBoard();
-$('resume-no').onclick = () => { tourClear(); $('resume').classList.add('hidden'); updateTourBtn(); };
+$('resume-yes').onclick = () => {
+  const L = resumeMode === 'live' ? loadLive() : null;
+  if (L) resumeLive(L); else showTourBoard();
+};
+$('resume-no').onclick = () => {
+  $('resume').classList.add('hidden');
+  if (resumeMode === 'live') {
+    const wasTour = loadLive()?.tour;
+    clearLive();
+    if (wasTour && T && T.champion === null) return showTourBoard(); // 토너먼트 경기는 처음부터 다시
+    return askResume();
+  }
+  tourClear(); updateTourBtn();
+};
+// 화면 크기 (－/＋): 자동 맞춤 크기에 곱하는 배율, 브라우저에 저장
+const ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75];
+let zoomI = (() => { const v = parseFloat(localStorage.getItem('pb_zoom')); const i = ZOOMS.indexOf(v); return i >= 0 ? i : ZOOMS.indexOf(1); })();
+function applyZoom() {
+  document.documentElement.style.setProperty('--zoom', ZOOMS[zoomI]);
+  $('zoom-out').disabled = zoomI === 0; $('zoom-in').disabled = zoomI === ZOOMS.length - 1;
+  $('zoom-in').title = $('zoom-out').title = `화면 크기 ${Math.round(ZOOMS[zoomI] * 100)}%`;
+  try { localStorage.setItem('pb_zoom', String(ZOOMS[zoomI])); } catch (e) { /* 무시 */ }
+}
+$('zoom-out').onclick = (e) => { e.currentTarget.blur(); zoomI = Math.max(0, zoomI - 1); applyZoom(); };
+$('zoom-in').onclick = (e) => { e.currentTarget.blur(); zoomI = Math.min(ZOOMS.length - 1, zoomI + 1); applyZoom(); };
+applyZoom();
 $('mute-btn').onclick = () => { sfx.init(); sfx.setMuted(!sfx.muted); $('mute-btn').textContent = sfx.muted ? '🔇' : '🔊'; };
 
 let last = performance.now();

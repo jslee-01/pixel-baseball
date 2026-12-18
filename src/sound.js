@@ -149,7 +149,8 @@ export class Sound {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ko-KR'; u.voice = voice; u.rate = 1.45; u.pitch = home ? 1.1 : 0.8; u.volume = 1;
       const timer = setTimeout(() => done(true), 2200);
-      u.onend = u.onerror = () => { clearTimeout(timer); done(true); };
+      u.onend = () => { clearTimeout(timer); done(true); };
+      u.onerror = () => { clearTimeout(timer); done(false); }; // 음성 재생 실패(폰 등)면 나팔로 대신
       syn.speak(u);
     });
   }
@@ -172,7 +173,9 @@ export class Sound {
     const text = { fight: `${name} 화이팅!`, best: `최강 ${name}!`, go: `가자 가자 ${name}!`, win: `${name} 승리!`, hr: `${name} 홈런!`, hit: `${name} 안타!`, run: `${name} 득점!` }[kind] || `${name} 화이팅!`;
     const spoke = await this._shout(text, home);
     if (this.muted) return;
-    if (g) return this._playBuf(g, spoke ? 0 : 0.1, home);
+    // 한국어 음성이 없는 기기(일부 폰)면 이름 대신 응원 나팔 "빰 빰 빠바밤" 뒤에 함성·박수
+    if (!spoke) [[523, 0], [523, 0.18], [659, 0.4], [659, 0.55], [784, 0.7]].forEach(([f, w]) => this._tone(f, 0.13, 'square', 0.07, w));
+    if (g) return this._playBuf(g, spoke ? 0 : 0.95, home);
     // 음원을 못 불러오면 예전 방식 (나팔 박자 + 박수)
     [[523, 0], [523, 0.22], [659, 0.55], [659, 0.72], [784, 0.89]].forEach(([f, w]) => this._tone(f, 0.15, 'square', 0.07, w));
     this.cheer(0.7);
