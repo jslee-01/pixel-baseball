@@ -933,7 +933,8 @@ function userAction() {
     S.cpuSwing = cpuDecide(S.pitch);
     // 상대 주자의 도루 시도
     const c = stealCandidate();
-    if (c && S.outs < 2 && !S.cpuSwing?.bunt && Math.random() < ((c.runner.spd || 1) > 1.12 ? 0.35 : 0.08)) beginSteal(c);
+    if (c && S.cpuStealPlan && !S.cpuSwing?.bunt) beginSteal(c);
+    S.cpuStealPlan = false;
   } else if (S.phase === 'pitch' && userBatting() && !S.swing) {
     S.bunt = false;
     const p = S.pitch;
@@ -1366,7 +1367,7 @@ function drawCaught() {
   if (t > 0.55) bigSprite(() => drawBaseUmp(12, 21, 'out', t - 0.55), 0, 0, 24, 24, 292 - 36, by - 63 - 8, 3);
   if (t > 0.3 && t < 0.5) txt('탁!', bx + 2, by - 40, { size: 16, color: '#ffffff', thick: 2 });
   R(60, 38, 280, 16, 'rgba(0,0,0,0.6)');
-  txt(`◆ 도루 저지 · ${c.base}루`, 200, 41, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
+  txt(`◆ ${c.by === 'P' ? '투수 견제' : '포수 도루 저지'} · ${c.base}루${c.var ? ' · VAR 판독' : ''}`, 200, 41, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
   if (t > 0.7) {
     const pop = 1 + Math.max(0, 0.25 - (t - 0.7)) * 2;
     txt('아웃!!', 292, 64, { size: Math.round(22 * pop), color: '#ff6b6b', thick: 2 });
@@ -1482,70 +1483,94 @@ function beginSteal(c) {
   showMsg('도루 시도!', `${c.to}루로 달립니다`, { big: false, color: '#ffd23f', dur: 1.2 });
   excite(sideOf(batKey()), 0.5, '뛰어!!');
 }
-// 공이 포수 미트에 들어간 뒤: 도루가 있으면 포수 송구로 승부 후 next 실행
-function stealOr(next, wasStrikeout = false) {
-  const st = S.steal;
-  if (!st || !st.go || !S.runners.includes(st.runner)) { S.steal = null; return next(); }
-  const r = st.runner;
+// 도루 승부 (포수 송구 또는 투수 견제 공통): 결과를 먼저 정하고 주자 속도를 맞춰 화면과 판정이 일치하게.
+// 아슬아슬하면(|m| < CLOSE) VAR 판독, 아웃이면 VAR 뒤에도 태그·심판 아웃 콜 클로즈업.
+function stealPlay({ r, to, from, delay, armBase, pSafe, by, next, wasStrikeout = false }) {
   r.frozen = false;
   r.stealing = true;
-  const cover = st.to === 3 ? byRole('3B') : Math.random() < 0.5 ? byRole('SS') : byRole('2B');
-  const bb = st.to === 3 ? B3 : B2;
+  r.target = to;
+  const cover = to === 3 ? byRole('3B') : Math.random() < 0.5 ? byRole('SS') : byRole('2B');
+  const bb = to === 3 ? B3 : B2;
   S.bump = { x: bb.x - 9, y: bb.y - 7, call: null, t: 0 };
-  cover.target = st.to === 3 ? { x: B3.x + 3, y: B3.y } : { x: B2.x + 3, y: B2.y + 1 };
+  cover.target = to === 3 ? { x: B3.x + 3, y: B3.y } : { x: B2.x + 3, y: B2.y + 1 };
   cover.speed = 60;
-  const catcher = { ...HOME_C, role: 'C', x: HOME_C.x, y: HOME_C.y, hasBall: true };
-  const armC = 175 * (S.defense?.[fieldKey()]?.C || 1);
-  const throwDur = clamp(dist(catcher, cover.target) / armC, 0.32, 0.6);
-  const transfer = 0.22;
-  // 도루 성공 확률: 발 빠른 주자일수록 ↑, 포수 어깨가 좋을수록 ↓ (평균 주자 약 50%, 준족 약 80%, 느린 주자 약 35%)
-  const spd = r.spd || 1, arm = S.defense?.[fieldKey()]?.C || 1;
-  const pSafe = clamp(0.5 + (spd - 1) * 1.3 - (arm - 1) * 1.0, 0.12, 0.88);
+  const throwDur = clamp(dist(from, cover.target) / armBase, 0.3, 0.65);
   const safe = Math.random() < pSafe;
-  // 결과에 맞춰 공이 도착하는 순간과 주자 도착 순간의 차이(초)를 정함. 차이가 작으면 VAR
-  const m = (safe ? -1 : 1) * (Math.random() < 0.2 ? rand(0.02, 0.07) : rand(0.1, 0.28));
-  const arrive = transfer + throwDur;
-  r.rate = Math.max(0.05, r.target - r.pos) / Math.max(0.15, arrive + m);
-  st.decided = { out: !safe, margin: m };
-  S.steal = null;
+  // 공 도착과 주자 도착의 차이(초). 30%는 아슬아슬해서 VAR
+  const m = (safe ? -1 : 1) * (Math.random() < 0.3 ? rand(0.02, 0.07) : rand(0.1, 0.28));
+  r.rate = Math.max(0.05, to - r.pos) / Math.max(0.15, delay + throwDur + m);
+  const label = by === 'P' ? '견제' : '도루 저지';
   setPhase('post');
   runPost([
-    { type: 'wait', dur: transfer },
-    { type: 'throw', from: catcher, to: cover, dur: throwDur },
+    { type: 'wait', dur: delay },
+    { type: 'throw', from, to: cover, dur: throwDur },
     { type: 'call', fn: () => {
-      const { out, margin } = st.decided;
       cover.target = null;
-      setPose(cover, 'tag', { dir: Math.sign(r.target === 3 ? B2.x - B3.x : B1.x - B2.x) || 1, hasBall: true });
+      setPose(cover, 'tag', { dir: Math.sign(to === 3 ? B2.x - B3.x : B1.x - B2.x) || 1, hasBall: true });
       sfx.mitt();
       const bs = sideOf(batKey()), fs = sideOf(batKey() === 'my' ? 'opp' : 'my');
+      const close = Math.abs(m) < CLOSE;
       r.frozen = true;
-      pushSteps(...judgeSteps(`${st.to}루`, out, margin,
+      pushSteps(...judgeSteps(`${to}루`, !safe, m,
         () => {
-          const close = Math.abs(margin) < CLOSE;
           S.bump.call = 'out'; S.bump.t = 0;
-          excite(fs, 1, '도루 저지!!');
+          excite(fs, 1, by === 'P' ? '견제 성공!!' : '도루 저지!!');
+          queueChant(fs, 'best', 2.2);
           const finish = () => {
             S.cs = null;
             S.runners = S.runners.filter((x) => x !== r);
             if (wasStrikeout) { S.outs++; sfx.out(); showMsg('삼진 더블아웃!', `${S.outs} 아웃`, { color: '#ff8c8c' }); }
-            else recordOutKeepBatter(close ? 'VAR 판독: 도루 실패!' : '도루 저지!');
+            else recordOutKeepBatter(close ? `VAR 판독: ${label} 아웃!` : `${label} 아웃!`);
             pushSteps({ type: 'wait', dur: 1.0 }, { type: 'call', fn: () => { S.bump = null; r.stealing = false; S.outs >= 3 ? afterPlay() : next(); } });
           };
-          if (close) return finish();
-          // VAR이 아니면 태그 장면 클로즈업 컷
-          S.cs = { t: 0, dur: 1.9, base: st.to, team: batTeam() };
+          // 태그 → 공 들어 보이기 → 심판 아웃 콜 클로즈업 (VAR 뒤에도)
+          S.cs = { t: 0, dur: 1.9, base: to, team: batTeam(), by, var: close };
           sfx.out();
           pushSteps({ type: 'wait', dur: 1.9 }, { type: 'call', fn: finish });
         },
         () => {
-          r.frozen = false; r.pos = r.target; r.base = r.target; r.rate = null; r.stealing = false;
+          r.frozen = false; r.pos = to; r.base = to; r.rate = null; r.stealing = false;
           S.bump.call = 'safe'; S.bump.t = 0;
           excite(bs, 1, '도루 성공!!');
-          showMsg(Math.abs(margin) < CLOSE ? 'VAR 판독: 세이프!' : '도루 성공!', '', { color: '#7ee081', dur: 1.1 });
+          showMsg(close ? 'VAR 판독: 세이프!' : '도루 성공!', by === 'P' ? '견제를 뚫고 진루!' : '', { color: '#7ee081', dur: 1.1 });
           pushSteps({ type: 'wait', dur: 1.0 }, { type: 'call', fn: () => { S.bump = null; next(); } });
         }));
     } },
   ]);
+}
+// 공이 포수 미트에 들어간 뒤: 도루가 있으면 포수 송구로 승부 후 next 실행
+// 성공 확률: 평균 주자 약 65%, 준족 약 85~90%, 느린 주자 약 55% (포수 어깨가 좋으면 ↓). 견제까지 합친 실제 저지율은 평균 주자 약 40%
+function stealOr(next, wasStrikeout = false) {
+  const st = S.steal;
+  if (!st || !st.go || !S.runners.includes(st.runner)) { S.steal = null; return next(); }
+  S.steal = null;
+  const r = st.runner, spd = r.spd || 1, arm = S.defense?.[fieldKey()]?.C || 1;
+  const catcher = { ...HOME_C, role: 'C', x: HOME_C.x, y: HOME_C.y, hasBall: true };
+  stealPlay({
+    r, to: st.to, from: catcher, delay: 0.22, armBase: 175 * arm, by: 'C', next, wasStrikeout,
+    pSafe: clamp(0.66 + (spd - 1) * 1.3 - (arm - 1) * 1.0, 0.2, 0.9),
+  });
+}
+// 투구 직전: 도루하려는 주자를 투수가 눈치채고 다음 베이스로 견제 송구 (양 팀 공통)
+const PICKOFF_RATE = 0.15;
+function tryPickoff() {
+  const c = stealCandidate();
+  if (!c || S.outs >= 3) return false;
+  const intent = userBatting() ? S.stealReq : S.cpuStealPlan;
+  if (!intent || Math.random() >= PICKOFF_RATE) return false;
+  S.stealReq = false; S.cpuStealPlan = false;
+  const r = c.runner, spd = r.spd || 1;
+  const P = byRole('P');
+  P.hasBall = true; P.target = null; // 투수가 공을 든 채 돌아서 견제
+  showMsg('견제!', '투수가 뛰는 주자를 봤어요!', { big: false, color: '#ffd23f', dur: 1.1 });
+  excite(sideOf(batKey()), 0.4, '돌아와!!');
+  stealPlay({
+    r, to: c.to, from: P, delay: 0.35, armBase: 210 * (S.defense?.[fieldKey()]?.P || 1), by: 'P',
+    next: () => setPhase('between', 1.0),
+    pSafe: clamp(0.35 + (spd - 1) * 1.2, 0.15, 0.6), // 견제에 걸리면 대부분 아웃, 발 빠르면 살아남기도
+  });
+  updateControls();
+  return true;
 }
 // 주자 아웃이지만 타석은 계속되는 경우
 function recordOutKeepBatter(text) {
@@ -1791,6 +1816,12 @@ function update(dt) {
         S.ball = null; S.post = null; S.var = null;
         for (const r of S.runners) { r.rate = null; r.frozen = false; r.pos = r.target; r.base = r.target; }
         saveLive(); // 투구마다 경기 상태 저장
+        // 상대 주자의 이번 투구 도루 결심 (준족 35%, 보통 10%)
+        if (!userBatting()) {
+          const c = stealCandidate();
+          S.cpuStealPlan = !!c && S.outs < 2 && Math.random() < ((c.runner.spd || 1) > 1.12 ? 0.35 : 0.1);
+        }
+        if (tryPickoff()) break; // 투수 견제
         if (userBatting()) cpuPitch(); else setPhase('aim');
       }
       break;
