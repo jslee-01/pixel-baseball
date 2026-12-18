@@ -1,6 +1,8 @@
 // 아주 작은 8비트 효과음 + 관중 함성 (WebAudio, 외부 파일 없음)
-// 팀 이름이 들어가는 구호 종류: 화이팅 / 최강 / 가자 가자 / 승리 / 홈런 / 안타 / 득점
-const CHANT_KINDS = ['fight', 'best', 'go', 'win', 'hr', 'hit', 'run'];
+// 팀 이름이 들어가는 구호 종류: 화이팅 / 최강 / 가자 가자 / 승리 / 홈런 / 안타 / 득점 / 날려버려
+const CHANT_KINDS = ['fight', 'best', 'go', 'win', 'hr', 'hit', 'run', 'blast'];
+// 수식어(무적/최강)가 붙는 구호 종류 (파일: cN_p종류.wav)
+const PFX_KINDS = ['fight', 'go', 'win', 'hr', 'hit', 'blast'];
 
 export class Sound {
   constructor() {
@@ -9,6 +11,7 @@ export class Sound {
   }
 
   init() {
+    this._unlockSpeech();
     if (this.ac) {
       if (this.ac.state === 'suspended') this.ac.resume();
       return;
@@ -134,30 +137,51 @@ export class Sound {
   }
 
   // 팀 하나의 구호 음원을 모두 미리 불러오기 (기본 팀: teamN_종류 7개, 직접 지은 팀: 박수 g_claps, 공용: 삼진 g_k)
-  preloadChants(key) {
+  preloadChants(key, pfx = false) {
     this.loadChant('g_k');
-    if (!key) return this.loadChant('g_claps');
+    this.loadChant('g_claps');
+    if (!key) return;
     for (const kind of CHANT_KINDS) this.loadChant(`${key}_${kind}`);
+    if (pfx) for (const kind of PFX_KINDS) this.loadChant(`${key}_p${kind}`);
+  }
+
+  // 폰(특히 아이폰)은 사용자가 화면을 누른 순간에 한 번 말을 시켜야 그 뒤 음성이 나옴 → 첫 터치 때 무음으로 한 번 말하기
+  _unlockSpeech() {
+    const syn = window.speechSynthesis;
+    if (!syn || this._speechUnlocked) return;
+    this._speechUnlocked = true;
+    try {
+      syn.getVoices();
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0; u.lang = 'ko-KR';
+      syn.speak(u);
+    } catch (e) { /* 무시 */ }
   }
 
   // 구호를 빠르게 외침. 다 말하면(또는 최대 2.2초 뒤) 끝남
   _shout(text, home) {
     return new Promise((done) => {
-      const syn = window.speechSynthesis, voice = this._koVoice();
-      if (!syn || !voice) return done(false);
-      syn.cancel();
+      const syn = window.speechSynthesis;
+      if (!syn || typeof SpeechSynthesisUtterance === 'undefined') return done(false);
+      const voice = this._koVoice();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'ko-KR'; u.voice = voice; u.rate = 1.45; u.pitch = home ? 1.1 : 0.8; u.volume = 1;
-      const timer = setTimeout(() => done(true), 2200);
+      u.lang = 'ko-KR'; // 목소리 목록을 아직 못 받았어도 기기 기본 한국어 음성으로 읽음
+      if (voice) u.voice = voice;
+      u.rate = 1.3; u.pitch = home ? 1.1 : 0.85; u.volume = 1;
+      let started = false;
+      u.onstart = () => { started = true; };
+      const timer = setTimeout(() => done(started), 2600); // 끝 알림이 안 오는 기기 대비
       u.onend = () => { clearTimeout(timer); done(true); };
-      u.onerror = () => { clearTimeout(timer); done(false); }; // 음성 재생 실패(폰 등)면 나팔로 대신
-      syn.speak(u);
+      u.onerror = () => { clearTimeout(timer); done(false); }; // 음성 재생 실패면 나팔로 대신
+      const go = () => { try { syn.resume(); syn.speak(u); } catch (e) { clearTimeout(timer); done(false); } };
+      if (syn.speaking || syn.pending) { syn.cancel(); setTimeout(go, 80); } else go();
     });
   }
 
   // 응원 구호 — kind: fight "OO 화이팅!" / best "최강 OO!" / hr "OO 홈런!" / hit "OO 안타!"
   // 기본 8팀은 팀별 떼창 음원, 직접 지은 팀 이름은 음성이 구호 전체를 외치고 함성·박수를 붙임
-  async chant(name, home = true, key = null, kind = 'fight') {
+  // text: 화면에 띄운 구호 그대로 (음원이 없을 때 음성으로 읽음), kind: 음원 종류 (p로 시작하면 무적/최강 붙은 구호)
+  async chant(text, home = true, key = null, kind = 'fight') {
     if (!this.ac || this.muted) return;
     if (kind === 'k') key = 'g'; // "삼진 아웃!"은 팀 이름이 없어 모든 팀 공용 음원 (g_k)
     if (key) {
@@ -166,11 +190,10 @@ export class Sound {
       if (this.muted) return;
       if (buf) return this._playBuf(buf, 0, home);
     }
-    // 직접 지은 팀 이름: 음성이 구호 전체를 외친 뒤 함성 + 박수 "짝짝 짝짝짝"(g_claps)
+    // 떼창 음원이 없는 약칭: 음성이 구호 전체를 외친 뒤 함성 + 박수 "짝짝 짝짝짝"(g_claps)
     this.loadChant('g_claps');
     const g = await this.chants.g_claps;
     if (this.muted) return;
-    const text = { fight: `${name} 화이팅!`, best: `최강 ${name}!`, go: `가자 가자 ${name}!`, win: `${name} 승리!`, hr: `${name} 홈런!`, hit: `${name} 안타!`, run: `${name} 득점!` }[kind] || `${name} 화이팅!`;
     const spoke = await this._shout(text, home);
     if (this.muted) return;
     // 한국어 음성이 없는 기기(일부 폰)면 이름 대신 응원 나팔 "빰 빰 빠바밤" 뒤에 함성·박수

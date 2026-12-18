@@ -446,7 +446,9 @@ function drawBanner(side) {
   R(r.x + 4, r.y + bob - 3, 1, 4, SKIN); R(r.x + r.w - 5, r.y + bob - 3, 1, 4, SKIN);
   R(r.x, r.y + bob, r.w, r.h, team.main);
   R(r.x, r.y + bob, r.w, 1, team.accent); R(r.x, r.y + r.h - 1 + bob, r.w, 1, team.accent);
-  txt(`${team.abbr} 파이팅!`, r.x + r.w / 2, r.y + 2 + bob, { size: 10, font: 'Galmuri9', color: team.accent === '#3b1f0e' ? '#fff' : team.accent, outline: '#000' });
+  // 수식어 팀은 현수막 문구가 가끔(7초 중 3초) "무적 엘지!"로 바뀜
+  const bp = teamPrefix(team), banner = bp && S.time % 7 > 4 ? `${bp} ${team.abbr}!` : `${team.abbr} 파이팅!`;
+  txt(banner, r.x + r.w / 2, r.y + 2 + bob, { size: 10, font: 'Galmuri9', color: team.accent === '#3b1f0e' ? '#fff' : team.accent, outline: '#000' });
 }
 
 function drawLeader(side) {
@@ -467,14 +469,27 @@ function drawLeader(side) {
   R(x + 2 + Math.cos(ra) * 6 - 1, y - 10 - j + Math.sin(ra) * 6 - 2, 3, 3, team.accent); // 응원봉
 }
 
-const CHEERS = (t) => [`${t.abbr} 파이팅!`, '가자!!', `최강 ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!'];
+const CHEERS = (t) => {
+  const p = teamPrefix(t);
+  const base = [`${t.abbr} 파이팅!`, '가자!!', `${p || '최강'} ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!', `${t.abbr} 날려버려!`];
+  return p ? [...base, `${p} ${t.abbr} 파이팅!`, `${p} ${t.abbr}!`] : base;
+};
 // 떼창 음원이 있는 약칭: 기본 10팀 + 토너먼트 랜덤 이름 앞말 20개 + 자주 쓰는 프로야구 약칭 9개 (assets/chant/cN_종류.wav)
 const CHANT_ABBRS = [
   '번개', '불꽃', '은하', '파도', '숲속', '강철', '구름', '사막', '별빛', '바위',
   '태풍', '번쩍', '용감', '황금', '은빛', '푸른', '붉은', '검은', '하늘', '바다',
   '산들', '무적', '달빛', '햇살', '폭풍', '눈꽃', '천둥', '불새', '새벽', '초원',
-  '기아', '삼성', 'LG', '두산', '롯데', '한화', '키움', 'NC', 'KT',
+  '기아', '삼성', 'LG', '두산', '롯데', '한화', '키움', 'NC', 'KT', '엘지', '엘쥐',
 ];
+// 팀 이름에 이 단어가 들어가면 응원석 문구·육성 응원에 가끔 수식어를 붙임 (전광판은 그대로)
+function teamPrefix(t) {
+  const n = (t?.name || '').replace(/\s/g, '');
+  const p = /엘지|엘쥐|LG/i.test(n) ? '무적' : /한화|기아|KIA|삼성|두산|롯데/i.test(n) ? '최강' : null;
+  return p && p !== t.abbr ? p : null;
+}
+// 수식어 붙은 떼창 음원이 있는 약칭
+const PFX_ABBRS = ['엘지', '엘쥐', 'LG', '한화', '기아', '삼성', '두산', '롯데'];
+const PFX_KINDS = ['fight', 'go', 'win', 'hr', 'hit', 'blast'];
 // 약칭이 목록에 있으면 그 떼창 음원 파일 앞부분(c0 → c0_fight.wav 등), 없으면 null (음성 + 박수)
 function chantKey(team) {
   const i = CHANT_ABBRS.indexOf(team.abbr);
@@ -482,7 +497,8 @@ function chantKey(team) {
 }
 const CHANT_TEXT = {
   fight: (a) => `${a} 화이팅!`,
-  best: (a) => `최강 ${a}!`,
+  best: (a, p) => `${p || '최강'} ${a}!`,
+  blast: (a) => `${a} 날려버려!`,
   hr: (a) => `${a} 홈런!`,
   hit: (a) => `${a} 안타!`,
   go: (a) => `가자 가자 ${a}!`,
@@ -490,15 +506,20 @@ const CHANT_TEXT = {
   run: (a) => `${a} 득점!`,
   k: () => '삼진 아웃!',
 };
-// 응원석 한쪽이 다 같이 구호 (말풍선 + 떼창): fight 화이팅 / best 최강 / go 가자 / win 승리 / hr 홈런 / hit 안타 / run 득점 / k 삼진
+// 응원석 한쪽이 다 같이 구호 (말풍선 + 떼창): fight 화이팅 / best 최강 / go 가자 / win 승리 / hr 홈런 / hit 안타 / run 득점 / blast 날려버려 / k 삼진
 function chant(side, kind = 'fight') {
   const team = side === 'R' ? S.my : S.opp;
-  const text = CHANT_TEXT[kind](team.abbr);
+  const p = teamPrefix(team);
+  // 수식어 팀이면 가끔(45%) "무적 엘지 화이팅!"처럼 앞에 붙임
+  const usePfx = p && PFX_KINDS.includes(kind) && Math.random() < 0.45;
+  const text = usePfx ? CHANT_TEXT[kind](`${p} ${team.abbr}`) : CHANT_TEXT[kind](team.abbr, p);
+  let fileKind = usePfx && PFX_ABBRS.includes(team.abbr) ? 'p' + kind : usePfx ? null : kind;
+  if (kind === 'best' && p === '무적' && !PFX_ABBRS.includes(team.abbr)) fileKind = null; // 음원은 "최강 OO!"라 음성으로
   S.ex[side] = Math.min(1.6, S.ex[side] + 0.7);
   S.bubbles = S.bubbles.filter((b) => b.side !== side);
   for (let i = 0; i < 3; i++) addBubble(side, text);
   S.lastChant = side;
-  sfx.chant(team.abbr, side === 'R', chantKey(team), kind);
+  sfx.chant(text, side === 'R', fileKind ? chantKey(team) : null, fileKind || kind);
 }
 function queueChant(side, kind, delay) { S.chantQ = { side, kind, t: delay }; }
 
@@ -1686,7 +1707,8 @@ function update(dt) {
       // 앞서고 있으면(3회 이후) 가끔 "OO 승리!", 공격 중이면 "가자 가자 OO!"도
       const k = side === 'R' ? 'my' : 'opp', lead = S.score[k] - S.score[k === 'my' ? 'opp' : 'my'];
       const kinds = ['fight', 'fight', 'best', 'best'];
-      if (side === bat) kinds.push('go', 'go');
+      if (side === bat) kinds.push('go', 'go', 'blast', 'blast');
+      if (side === bat && batterHas('pow')) kinds.push('blast', 'blast', 'blast'); // 홈런 타자 타석이면 "날려버려!" 자주
       if (lead > 0 && S.inning >= 3) kinds.push('win', 'win');
       chant(side, pick(kinds));
     }
@@ -2336,7 +2358,7 @@ function beginMatch(keepTeam) {
   S.screen = 'intro';
   S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 };
   excite('L', 1, `${S.opp.abbr} 파이팅!`);
-  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t));
+  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t), !!teamPrefix(t) && PFX_ABBRS.includes(t.abbr));
   S.chantQ = null;
   setTimeout(() => chant('R', 'fight'), 700); // 경기 시작 전 홈 응원석 구호
   setTimeout(() => chant('L', 'best'), 3200); // 이어서 원정 응원석도
@@ -2423,7 +2445,7 @@ function resumeLive(L) {
   S.runners = L.runners.map((r) => ({ base: r.base, pos: r.base, target: r.base, team: r.k === 'my' ? S.my : S.opp, spd: r.spd }));
   S.batterSpd = curBatter()?.spd ?? rollSpeed();
   showMsg('이어서!', liveSummary(L), { dur: 2.2 });
-  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t));
+  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t), !!teamPrefix(t) && PFX_ABBRS.includes(t.abbr));
   S.chantQ = null; S.chantT = rand(5, 9);
   setTimeout(() => chant(sideOf(batKey()), 'go'), 900);
   updateControls();
