@@ -40,8 +40,13 @@
           <button id="tour-btn" class="btn big tour">🏆 토너먼트 (10팀)</button>
         </div>
         <div id="records">
-          <h2>최근 경기 기록</h2>
+          <h2>내 경기 기록</h2>
           <ol id="record-list"><li class="muted">불러오는 중…</li></ol>
+          <div id="code-box">
+            <span>내 기록 코드 <b id="my-code"></b> <button id="code-copy" class="btn ghost small">복사</button></span>
+            <span>폰·PC 같이 보기: <input id="code-input" maxlength="14" placeholder="다른 기기 코드" autocomplete="off" /> <button id="code-use" class="btn ghost small">연결</button></span>
+            <small id="code-msg" class="muted">이 코드를 다른 기기에 넣으면 두 기기에서 같은 기록이 보여요. 코드는 남에게 알려주지 마세요.</small>
+          </div>
         </div>
       </section>
 

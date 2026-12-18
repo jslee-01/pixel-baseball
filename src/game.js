@@ -1,5 +1,5 @@
 import { Sound } from './sound.js';
-import { saveGame, fetchRecent, dbEnabled } from './db.js';
+import { saveGame, fetchRecent, dbEnabled, playerCode, setPlayerCode } from './db.js';
 
 // ================= 기본 설정 =================
 const W = 400, HH = 240;
@@ -2320,11 +2320,12 @@ function setDecor() {
 
 async function loadRecords() {
   const list = $('record-list');
+  $('my-code').textContent = playerCode();
   if (!dbEnabled) { list.innerHTML = '<li class="muted">기록 저장소(Supabase)가 설정되지 않았어요</li>'; return; }
   try {
     const rows = await fetchRecent(8);
     list.innerHTML = '';
-    if (!rows.length) { list.innerHTML = '<li class="muted">아직 경기 기록이 없어요. 첫 경기를 해보세요!</li>'; return; }
+    if (!rows.length) { list.innerHTML = '<li class="muted">아직 이 기록 코드로 한 경기가 없어요. 첫 경기를 해보세요!</li>'; return; }
     for (const r of rows) {
       const li = document.createElement('li');
       const d = new Date(r.created_at);
@@ -2667,7 +2668,7 @@ function setPitchType(t) { S.pitchType = t; updateControls(); }
 
 // ================= 입력 & 루프 =================
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && !$('title').classList.contains('hidden')) $('start-btn').click(); return; }
+  if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && e.target.id === 'code-input') $('code-use').click(); else if (e.key === 'Enter' && !$('title').classList.contains('hidden')) $('start-btn').click(); return; }
   if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); userAction(); }
   if (e.key === '1') setPitchType('fast');
   if (e.key === '2') setPitchType('curve');
@@ -2722,6 +2723,20 @@ function applyZoom() {
 $('zoom-out').onclick = (e) => { e.currentTarget.blur(); zoomI = Math.max(0, zoomI - 1); applyZoom(); };
 $('zoom-in').onclick = (e) => { e.currentTarget.blur(); zoomI = Math.min(ZOOMS.length - 1, zoomI + 1); applyZoom(); };
 applyZoom();
+// 기록 코드: 복사 / 다른 기기 코드로 연결
+$('code-copy').onclick = async (e) => {
+  e.currentTarget.blur();
+  try { await navigator.clipboard.writeText(playerCode()); $('code-msg').textContent = '복사했어요! 다른 기기의 "폰·PC 같이 보기" 칸에 붙여 넣으세요.'; }
+  catch (err) { $('code-msg').textContent = `코드: ${playerCode()} (직접 적어 두세요)`; }
+};
+$('code-use').onclick = (e) => {
+  e.currentTarget.blur();
+  const c = setPlayerCode($('code-input').value);
+  if (!c) { $('code-msg').textContent = '코드 형식이 달라요. 예) AB12-CD34-EF56'; return; }
+  $('code-input').value = '';
+  $('code-msg').textContent = `${c} 코드로 연결했어요. 이제 이 기기 경기도 같은 기록에 쌓여요.`;
+  loadRecords();
+};
 $('mute-btn').onclick = () => { sfx.init(); sfx.setMuted(!sfx.muted); $('mute-btn').textContent = sfx.muted ? '🔇' : '🔊'; };
 
 let last = performance.now();

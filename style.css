@@ -163,3 +163,9 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 @media (orientation: portrait) and (max-width: 560px) {
   #rotate-tip { display: block; order: 4; }
 }
+
+/* 기록 코드 */
+#code-box { display: flex; flex-wrap: wrap; gap: .4em 1em; justify-content: center; align-items: center; margin-top: .6em; font-size: clamp(10px, 1.7vmin, 13px); color: #c9cce8; }
+#code-box b { color: #ffd23f; letter-spacing: .05em; }
+#code-box input { font: inherit; width: 10.5em; padding: .2em .4em; border: 2px solid #000; background: #f4f1de; color: #111; text-transform: uppercase; }
+#code-box small { width: 100%; font-size: .9em; }

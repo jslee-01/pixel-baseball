@@ -1,4 +1,4 @@
-param([string]$Dir)
+﻿param([string]$Dir)
 # Heami 한국어 음성으로 구호를 음높이·속도를 바꿔 여러 벌 녹음 (22.05kHz 16bit mono WAV)
 Add-Type -AssemblyName System.Speech
 $texts = Get-Content -Raw -Encoding UTF8 (Join-Path $Dir 'texts.json') | ConvertFrom-Json
@@ -22,6 +22,14 @@ foreach ($t in $texts) {
     $s.SpeakSsml($ssml)
     $i++
   }
+}
+# 선창(또렷하게 들릴 목소리)용: 조금 느리고 음높이 그대로
+foreach ($t in $texts) {
+  if (-not $t.text) { continue }
+  $out = Join-Path $raw ("{0}_lead.wav" -f $t.key)
+  if (Test-Path $out) { continue }
+  $s.SetOutputToWaveFile($out, $fmt)
+  $s.SpeakSsml("<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='ko-KR'><prosody pitch='+0%' rate='+22%' volume='x-loud'>$($t.text)</prosody></speak>")
 }
 $s.SetOutputToNull()
 $s.Dispose()

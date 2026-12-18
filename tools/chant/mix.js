@@ -78,7 +78,9 @@ for (const t of texts) {
   const vars = [];
   const voices = t.voices !== false; // false면 목소리 없이 함성+박수만 (직접 지은 팀 이름용)
   if (voices) for (let i = 0; i < 8; i++) vars.push(trim(readWav(path.join(dir, 'raw', `${t.key}_${i}.wav`))));
-  const speechLen = voices ? Math.max(...vars.map((v) => v.length)) : Math.round(0.2 * SR);
+  const leadFile = path.join(dir, 'raw', `${t.key}_lead.wav`);
+  const leadV = voices ? (fs.existsSync(leadFile) ? trim(readWav(leadFile)) : vars[3]) : null;
+  const speechLen = voices ? Math.round(leadV.length * 1.05) : Math.round(0.2 * SR);
   const claps = t.claps !== false;
   const pre = Math.round(0.15 * SR); // 시작 전 함성이 차오르는 구간
   const clapTimes = [0, 0.2, 0.55, 0.75, 0.95]; // 짝짝 짝짝짝
@@ -91,7 +93,7 @@ for (const t of texts) {
   for (let k = 0; k < N; k++) {
     // 모든 목소리를 선창(vars[3])과 같은 길이로 맞춰 박자가 무너지지 않게 (길이 차이 ±2%만)
     const v = vars[k % vars.length];
-    const r = (v.length / vars[3].length) * rr(0.98, 1.02);
+    const r = (v.length / leadV.length) * rr(0.98, 1.02);
     const y = resample(v, r);
     const off = pre + Math.round(rr(-0.012, 0.018) * SR);
     const g = rr(0.35, 1) / Math.sqrt(N) * 1.6;
@@ -105,14 +107,9 @@ for (const t of texts) {
   total = claps ? clapStart + Math.round(1.15 * SR) : ends[ends.length - 1] + Math.round(0.3 * SR);
   mix = mix.slice(0, total);
   lowpass(mix, 3800); // 멀리서 들리는 관중석 느낌
-  // 선창 목소리 2명: 변형 없이 또렷하게 얹어 구호 전체가 알아들리게 (관중 목소리와 비슷한 크기)
-  if (voices) {
-    const lead = new Float32Array(total);
-    [[vars[3], 1], [vars[0], vars[0].length / vars[3].length]].forEach(([v, r]) => { const y = resample(v, r); for (let i = 0; i < y.length && pre + i < total; i++) lead[pre + i] += y[i] * 0.5; });
-    const rms = (x, a, b) => { let q = 0; for (let i = a; i < b; i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
-    const k = (rms(mix, pre, clapStart) / (rms(lead, pre, clapStart) || 1)) * 1.1;
-    for (let i = 0; i < total; i++) mix[i] += lead[i] * k;
-  }
+  // 선창 목소리 1명 (아래에서 잔향 뒤에 또렷하게 얹음)
+  const lead = new Float32Array(total);
+  if (voices) for (let i = 0; i < leadV.length && pre + i < total; i++) lead[pre + i] = leadV[i];
 
   // 함성 바닥 소리 (대역 제한 노이즈, 구호 시작에 맞춰 차오르고 끝에 잦아듦)
   let lp1 = 0, lp2 = 0;
@@ -121,7 +118,7 @@ for (const t of texts) {
     const env = Math.min(1, tt / 0.15) * (i > clapStart ? Math.max(0.35, 1 - (i - clapStart) / SR / 1.2) : 1);
     const n = rnd() * 2 - 1;
     lp1 += 0.12 * (n - lp1); lp2 += 0.03 * (lp1 - lp2); // 대략 300~1500Hz 웅성거림
-    mix[i] += (lp1 - lp2) * 0.55 * env;
+    mix[i] += (lp1 - lp2) * 0.35 * env; // 웅성거림은 줄여서 말이 묻히지 않게
   }
   // 박수: 수십 명이 조금씩 어긋나게 치는 짧은 노이즈
   for (const ct of claps ? clapTimes : []) {
@@ -136,7 +133,13 @@ for (const t of texts) {
       }
     }
   }
-  let out = reverb(mix, 0.3);
+  let out = reverb(mix, 0.2);
+  if (voices) {
+    const rms = (x, a, b) => { let q = 0; for (let i = a; i < b; i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
+    const k = (rms(out, pre, clapStart) / (rms(lead, pre, clapStart) || 1)) * 1.9;
+    const wetLead = reverb(lead, 0.12);
+    for (let i = 0; i < total; i++) out[i] += wetLead[i] * k;
+  }
   // 정규화 + 부드러운 클리핑, 끝 페이드아웃
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));

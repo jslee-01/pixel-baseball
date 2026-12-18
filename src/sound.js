@@ -50,7 +50,9 @@ export class Sound {
 
   setCrowd(level) {
     if (!this.ac) return;
-    this.crowdGain.gain.setTargetAtTime(0.03 + level * 0.1, this.ac.currentTime, 0.25);
+    // 구호가 나오는 동안은 웅성거림을 낮춰서 말이 잘 들리게
+    const duck = this.ac.currentTime < (this.duckUntil || 0);
+    this.crowdGain.gain.setTargetAtTime(duck ? 0.012 : 0.03 + level * 0.1, this.ac.currentTime, duck ? 0.08 : 0.25);
   }
 
   _noise(dur, freq, type, gain, q = 1, attack = 0.002) {
@@ -123,15 +125,18 @@ export class Sound {
       .catch(() => null);
   }
 
+  _duck(sec) { this.duckUntil = Math.max(this.duckUntil || 0, this.ac.currentTime + sec); }
+
   _playBuf(buf, when, home) {
     const t = this.ac.currentTime + when;
+    this._duck(when + buf.duration);
     const src = this.ac.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = 0.97 + Math.random() * 0.06; // 매번 조금씩 다르게
     const g = this.ac.createGain();
-    g.gain.value = 1.1;
+    g.gain.value = 1.5;
     let node = src.connect(g);
-    if (this.ac.createStereoPanner) { const p = this.ac.createStereoPanner(); p.pan.value = home ? 0.45 : -0.45; node = node.connect(p); } // 1루 응원석은 오른쪽, 3루는 왼쪽에서
+    if (this.ac.createStereoPanner) { const p = this.ac.createStereoPanner(); p.pan.value = home ? 0.3 : -0.3; node = node.connect(p); } // 1루 응원석은 오른쪽, 3루는 왼쪽에서
     node.connect(this.master);
     src.start(t);
   }
@@ -167,7 +172,8 @@ export class Sound {
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ko-KR'; // 목소리 목록을 아직 못 받았어도 기기 기본 한국어 음성으로 읽음
       if (voice) u.voice = voice;
-      u.rate = 1.3; u.pitch = home ? 1.1 : 0.85; u.volume = 1;
+      u.rate = 1.1; u.pitch = home ? 1.05 : 0.9; u.volume = 1; // 너무 빠르면 발음이 뭉개져서 조금 천천히
+      this._duck(3);
       let started = false;
       u.onstart = () => { started = true; };
       const timer = setTimeout(() => done(started), 2600); // 끝 알림이 안 오는 기기 대비
