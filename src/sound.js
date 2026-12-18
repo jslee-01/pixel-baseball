@@ -107,23 +107,50 @@ export class Sound {
     }
   }
 
-  // 응원 구호: "OO 화이팅!" 음성(브라우저 한국어 음성) + 함성 + 박수 "짝짝 짝짝짝"
-  chant(name, home = true) {
+  // 떼창 음원 파일 미리 불러오기 (assets/chant/*.wav)
+  loadChant(key) {
+    this.chants = this.chants || {};
+    if (!this.ac || this.chants[key]) return;
+    this.chants[key] = fetch(`assets/chant/${key}.wav`)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status))))
+      .then((ab) => new Promise((ok, no) => this.ac.decodeAudioData(ab, ok, no)))
+      .catch(() => null);
+  }
+
+  _playBuf(buf, when, home) {
+    const t = this.ac.currentTime + when;
+    const src = this.ac.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = 0.97 + Math.random() * 0.06; // 매번 조금씩 다르게
+    const g = this.ac.createGain();
+    g.gain.value = 1.1;
+    let node = src.connect(g);
+    if (this.ac.createStereoPanner) { const p = this.ac.createStereoPanner(); p.pan.value = home ? 0.45 : -0.45; node = node.connect(p); } // 1루 응원석은 오른쪽, 3루는 왼쪽에서
+    node.connect(this.master);
+    src.start(t);
+  }
+
+  // 응원 구호 "OO! 화이팅!" — 팀별 떼창 음원. 직접 지은 팀 이름은 음성으로 이름을 외친 뒤 "화이팅! 화이팅!" 떼창
+  async chant(name, home = true, key = null) {
     if (!this.ac || this.muted) return;
-    const syn = window.speechSynthesis;
-    const voice = this._koVoice();
+    this.loadChant(key || 'generic');
+    const buf = await this.chants[key || 'generic'];
+    if (this.muted) return;
+    if (buf && key) return this._playBuf(buf, 0, home);
+    let delay = 0;
+    const syn = window.speechSynthesis, voice = this._koVoice();
     if (syn && voice) {
       syn.cancel();
-      const u = new SpeechSynthesisUtterance(`${name}! 화이팅!`);
-      u.lang = 'ko-KR'; u.voice = voice;
-      u.rate = 1.05; u.pitch = home ? 1.25 : 0.85; u.volume = 1;
+      const u = new SpeechSynthesisUtterance(`${name}!`);
+      u.lang = 'ko-KR'; u.voice = voice; u.rate = 1.2; u.pitch = home ? 1.1 : 0.8; u.volume = 1;
       syn.speak(u);
-    } else {
-      // 한국어 음성이 없으면 구호 박자를 나팔 소리로 (OO! 화-이-팅!)
-      [[523, 0], [523, 0.22], [659, 0.55], [659, 0.72], [784, 0.89]].forEach(([f, w]) => this._tone(f, 0.15, 'square', 0.07, w));
+      delay = 0.55;
     }
+    if (buf) return this._playBuf(buf, delay, home);
+    // 음원을 못 불러오면 예전 방식 (나팔 박자 + 박수)
+    [[523, 0], [523, 0.22], [659, 0.55], [659, 0.72], [784, 0.89]].forEach(([f, w]) => this._tone(f, 0.15, 'square', 0.07, w));
     this.cheer(0.7);
-    [1.5, 1.7, 2.0, 2.2, 2.4].forEach((w) => this.clap(w)); // 짝짝 짝짝짝
+    [1.5, 1.7, 2.0, 2.2, 2.4].forEach((w) => this.clap(w));
   }
 
   _koVoice() {

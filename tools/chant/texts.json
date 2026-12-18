@@ -1,0 +1,11 @@
+[
+  { "key": "team0", "text": "번개! 화이팅!" },
+  { "key": "team1", "text": "불꽃! 화이팅!" },
+  { "key": "team2", "text": "은하! 화이팅!" },
+  { "key": "team3", "text": "파도! 화이팅!" },
+  { "key": "team4", "text": "숲속! 화이팅!" },
+  { "key": "team5", "text": "강철! 화이팅!" },
+  { "key": "team6", "text": "구름! 화이팅!" },
+  { "key": "team7", "text": "사막! 화이팅!" },
+  { "key": "generic", "text": "화이팅! 화이팅!" }
+]

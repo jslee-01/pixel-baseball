@@ -466,6 +466,11 @@ function drawLeader(side) {
 }
 
 const CHEERS = (t) => [`${t.abbr} 파이팅!`, '가자!!', `최강 ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!'];
+// 기본 팀이면 그 팀 떼창 음원 파일 이름, 직접 지은 팀 이름이면 null
+function chantKey(team) {
+  const i = TEAMS.findIndex((t) => t.name === team.name);
+  return i >= 0 ? `team${i}` : null;
+}
 // 응원석 한쪽이 다 같이 "OO 화이팅!" (말풍선 + 소리)
 function chant(side) {
   const team = side === 'R' ? S.my : S.opp;
@@ -473,7 +478,7 @@ function chant(side) {
   S.ex[side] = Math.min(1.6, S.ex[side] + 0.7);
   S.bubbles = S.bubbles.filter((b) => b.side !== side);
   for (let i = 0; i < 3; i++) addBubble(side, text);
-  sfx.chant(team.abbr, side === 'R');
+  sfx.chant(team.abbr, side === 'R', chantKey(team));
 }
 
 function addBubble(side, text) {
@@ -2195,6 +2200,7 @@ function beginMatch(keepTeam) {
   S.screen = 'intro';
   S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 };
   excite('L', 1, `${S.opp.abbr} 파이팅!`);
+  for (const t of [S.my, S.opp]) sfx.loadChant(chantKey(t) || 'generic');
   setTimeout(() => chant('R'), 700); // 경기 시작 전 홈 응원석 구호
   S.chantT = rand(9, 13);
   sfx.charge();
