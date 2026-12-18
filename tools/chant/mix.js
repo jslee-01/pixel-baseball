@@ -25,11 +25,13 @@ function readWav(file) {
   for (let i = 0; i < out.length; i++) out[i] = data.readInt16LE(i * 2) / 32768;
   return out;
 }
+const OUT_SR = 16000; // 용량을 줄이려고 16kHz로 저장 (관중석 소리라 고음은 필요 없음)
 function writeWav(file, x) {
+  x = resample(x, SR / OUT_SR);
   const b = Buffer.alloc(44 + x.length * 2);
   b.write('RIFF', 0); b.writeUInt32LE(36 + x.length * 2, 4); b.write('WAVE', 8);
   b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
-  b.writeUInt32LE(SR, 24); b.writeUInt32LE(SR * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.writeUInt32LE(OUT_SR, 24); b.writeUInt32LE(OUT_SR * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
   b.write('data', 36); b.writeUInt32LE(x.length * 2, 40);
   for (let i = 0; i < x.length; i++) b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, x[i])) * 32767), 44 + i * 2);
   fs.writeFileSync(file, b);
@@ -87,10 +89,11 @@ for (const t of texts) {
   // 목소리 26명: 굵은 목소리(남성 느낌) 절반 + 높은 목소리 절반, 시작 시점 조금씩 어긋나게
   const N = voices ? 26 : 0;
   for (let k = 0; k < N; k++) {
-    const v = vars[Math.floor(rnd() * vars.length)];
-    const r = k < N / 2 ? rr(0.84, 0.92) : rr(0.97, 1.06); // 너무 늘어지면 말이 뭉개져서 범위를 좁힘
+    // 모든 목소리를 선창(vars[3])과 같은 길이로 맞춰 박자가 무너지지 않게 (길이 차이 ±2%만)
+    const v = vars[k % vars.length];
+    const r = (v.length / vars[3].length) * rr(0.98, 1.02);
     const y = resample(v, r);
-    const off = pre + Math.round(rr(-0.02, 0.05) * SR);
+    const off = pre + Math.round(rr(-0.012, 0.018) * SR);
     const g = rr(0.35, 1) / Math.sqrt(N) * 1.6;
     for (let i = 0; i < y.length && off + i < total; i++) if (off + i >= 0) mix[off + i] += y[i] * g;
     ends.push(off + y.length);
@@ -105,7 +108,7 @@ for (const t of texts) {
   // 선창 목소리 2명: 변형 없이 또렷하게 얹어 구호 전체가 알아들리게 (관중 목소리와 비슷한 크기)
   if (voices) {
     const lead = new Float32Array(total);
-    [[vars[3], 1], [vars[0], 0.92]].forEach(([v, r]) => { const y = resample(v, r); for (let i = 0; i < y.length && pre + i < total; i++) lead[pre + i] += y[i] * 0.5; });
+    [[vars[3], 1], [vars[0], vars[0].length / vars[3].length]].forEach(([v, r]) => { const y = resample(v, r); for (let i = 0; i < y.length && pre + i < total; i++) lead[pre + i] += y[i] * 0.5; });
     const rms = (x, a, b) => { let q = 0; for (let i = a; i < b; i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
     const k = (rms(mix, pre, clapStart) / (rms(lead, pre, clapStart) || 1)) * 1.1;
     for (let i = 0; i < total; i++) mix[i] += lead[i] * k;
@@ -124,7 +127,7 @@ for (const t of texts) {
   for (const ct of claps ? clapTimes : []) {
     for (let c = 0; c < 40; c++) {
       const s0 = clapStart + Math.round((ct + rr(-0.025, 0.03)) * SR);
-      const len = Math.round(0.035 * SR), g = rr(0.09, 0.17);
+      const len = Math.round(0.035 * SR), g = rr(0.13, 0.24);
       let hp = 0, prev = 0;
       for (let i = 0; i < len && s0 + i < total; i++) {
         const n = rnd() * 2 - 1;
@@ -138,7 +141,7 @@ for (const t of texts) {
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
   const fade = Math.round((claps ? 0.25 : 0.08) * SR);
-  out = out.map((v, i) => Math.tanh((v / peak) * 2.2) * 0.9 * Math.min(1, (total - i) / fade));
+  out = out.map((v, i) => Math.tanh((v / peak) * 1.5) * 0.95 * Math.min(1, (total - i) / fade));
   writeWav(path.join(outDir, `${t.key}.wav`), out);
-  console.log(t.key, (total / SR).toFixed(2) + 's', Math.round((44 + total * 2) / 1024) + 'KB');
+  console.log(t.key, (total / SR).toFixed(2) + 's', Math.round((44 + total * 2 * OUT_SR / SR) / 1024) + 'KB');
 }

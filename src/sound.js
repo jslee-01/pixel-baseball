@@ -1,4 +1,7 @@
 // 아주 작은 8비트 효과음 + 관중 함성 (WebAudio, 외부 파일 없음)
+// 팀 이름이 들어가는 구호 종류: 화이팅 / 최강 / 가자 가자 / 승리 / 홈런 / 안타 / 득점
+const CHANT_KINDS = ['fight', 'best', 'go', 'win', 'hr', 'hit', 'run'];
+
 export class Sound {
   constructor() {
     this.ac = null;
@@ -130,10 +133,11 @@ export class Sound {
     src.start(t);
   }
 
-  // 팀 하나의 구호 음원을 모두 미리 불러오기 (기본 팀: teamN_종류, 직접 지은 팀: 공용 g_종류)
+  // 팀 하나의 구호 음원을 모두 미리 불러오기 (기본 팀: teamN_종류 7개, 직접 지은 팀: 박수 g_claps, 공용: 삼진 g_k)
   preloadChants(key) {
+    this.loadChant('g_k');
     if (!key) return this.loadChant('g_claps');
-    for (const kind of ['fight', 'best', 'hr', 'hit']) this.loadChant(`${key}_${kind}`);
+    for (const kind of CHANT_KINDS) this.loadChant(`${key}_${kind}`);
   }
 
   // 구호를 빠르게 외침. 다 말하면(또는 최대 2.2초 뒤) 끝남
@@ -154,6 +158,7 @@ export class Sound {
   // 기본 8팀은 팀별 떼창 음원, 직접 지은 팀 이름은 음성이 구호 전체를 외치고 함성·박수를 붙임
   async chant(name, home = true, key = null, kind = 'fight') {
     if (!this.ac || this.muted) return;
+    if (kind === 'k') key = 'g'; // "삼진 아웃!"은 팀 이름이 없어 모든 팀 공용 음원 (g_k)
     if (key) {
       this.loadChant(`${key}_${kind}`);
       const buf = await this.chants[`${key}_${kind}`];
@@ -164,7 +169,7 @@ export class Sound {
     this.loadChant('g_claps');
     const g = await this.chants.g_claps;
     if (this.muted) return;
-    const text = { fight: `${name} 화이팅!`, best: `최강 ${name}!`, hr: `${name} 홈런!`, hit: `${name} 안타!` }[kind] || `${name} 화이팅!`;
+    const text = { fight: `${name} 화이팅!`, best: `최강 ${name}!`, go: `가자 가자 ${name}!`, win: `${name} 승리!`, hr: `${name} 홈런!`, hit: `${name} 안타!`, run: `${name} 득점!` }[kind] || `${name} 화이팅!`;
     const spoke = await this._shout(text, home);
     if (this.muted) return;
     if (g) return this._playBuf(g, spoke ? 0 : 0.1, home);

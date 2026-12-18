@@ -24,7 +24,7 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 .sub, .muted { margin: 0; font-size: clamp(11px, 2vmin, 16px); }
 .muted { color: #a5a9c9; }
 
-#team-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1vmin; width: min(92%, 760px); }
+#team-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1vmin; width: min(92%, 760px); }
 .team {
   font: inherit; font-size: clamp(11px, 2vmin, 16px); cursor: pointer; color: #fff;
   border: 3px solid #000; padding: .6em .3em; background: var(--main);
@@ -103,3 +103,29 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 .intro-lu li { padding: .05em 0; }
 .intro-lu b { color: #ffd23f; display: inline-block; width: 1.4em; }
 .intro-lu i { font-style: normal; }
+
+/* 토너먼트 */
+.btn.tour { background: #6a3fb5; }
+.tour-part { display: flex; flex-direction: column; align-items: center; gap: 1.2vmin; width: 100%; }
+#tour-teams { display: grid; grid-template-columns: repeat(3, auto); gap: .6vmin 1.4vmin; }
+.tour-row { display: flex; align-items: center; gap: .4em; }
+.tour-row input {
+  font: inherit; font-size: clamp(10px, 1.8vmin, 14px); width: 9.5em; padding: .3em .4em;
+  border: 2px solid #000; background: #f4f1de; color: #111;
+}
+.tour-chip { width: 1.2em; height: 1.2em; border: 2px solid #000; background: var(--main); box-shadow: inset 0 -4px 0 var(--accent); flex: none; }
+#tour-me { font-size: clamp(11px, 2vmin, 16px); display: flex; align-items: center; gap: .5em; }
+#tour-bracket { display: flex; gap: 1.6vmin; align-items: center; font-size: clamp(9px, 1.6vmin, 13px); }
+.t-col { display: flex; flex-direction: column; gap: 1vmin; justify-content: space-around; min-height: 100%; }
+.t-col h3 { margin: 0; font-size: 1.1em; color: #9ad1ff; }
+.t-match { border: 2px solid #000; background: #1c1f3a; box-shadow: 2px 2px 0 #000; min-width: 10em; text-align: left; }
+.t-match.mine { border-color: #ffd23f; }
+.t-team { display: flex; align-items: center; gap: .4em; padding: .2em .4em; color: #c9cce8; }
+.t-team b { margin-left: auto; color: #ffd23f; }
+.t-team.win { color: #fff; font-weight: bold; }
+.t-team.lose { opacity: .45; text-decoration: line-through; }
+.t-team.me { color: #ffd23f; }
+.t-team + .t-team { border-top: 1px solid #000; }
+.t-bye { color: #a5a9c9; font-size: .95em; max-width: 12em; }
+.t-champ { font-size: 1.4em; color: #ffd23f; text-align: center; }
+#tour, #resume { background: rgba(10, 12, 30, .95); }

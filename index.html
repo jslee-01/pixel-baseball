@@ -35,7 +35,10 @@
             </div>
           </div>
         </div>
-        <button id="start-btn" class="btn big">경기 시작</button>
+        <div class="row">
+          <button id="start-btn" class="btn big">경기 시작</button>
+          <button id="tour-btn" class="btn big tour">🏆 토너먼트 (10팀)</button>
+        </div>
         <div id="records">
           <h2>최근 경기 기록</h2>
           <ol id="record-list"><li class="muted">불러오는 중…</li></ol>
@@ -67,7 +70,42 @@
           <ol id="intro-lu-away"></ol>
           <ol id="intro-lu-home"></ol>
         </div>
-        <p class="muted">5이닝 경기 · 초: 내가 투구 / 말: 내가 타격</p>
+        <p id="intro-note" class="muted">5이닝 경기 · 초: 내가 투구 / 말: 내가 타격</p>
+      </section>
+
+      <!-- 토너먼트 -->
+      <section id="tour" class="overlay hidden">
+        <h1>🏆 토너먼트</h1>
+        <div id="tour-setup" class="tour-part">
+          <p class="muted">내 팀 포함 10팀이 겨뤄요 · 상대 9팀의 이름을 정하거나 랜덤으로 · 라운드가 올라갈수록 상대가 강해져요</p>
+          <div id="tour-me"></div>
+          <div id="tour-teams"></div>
+          <div class="row">
+            <button id="tour-back" class="btn ghost">뒤로</button>
+            <button id="tour-names-default" class="btn ghost">기본 이름</button>
+            <button id="tour-names-random" class="btn ghost">🎲 이름 랜덤</button>
+            <button id="tour-draw" class="btn big">대진 추첨 & 시작</button>
+          </div>
+        </div>
+        <div id="tour-board" class="tour-part hidden">
+          <p id="tour-status" class="sub"></p>
+          <div id="tour-bracket"></div>
+          <div class="row">
+            <button id="tour-quit" class="btn ghost">토너먼트 그만두기</button>
+            <button id="tour-menu" class="btn ghost">처음 화면</button>
+            <button id="tour-play" class="btn big">다음 경기</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 저장된 토너먼트 이어하기 -->
+      <section id="resume" class="overlay hidden">
+        <h1>이어서 하시겠습니까?</h1>
+        <p id="resume-info" class="sub"></p>
+        <div class="row">
+          <button id="resume-yes" class="btn big">이어하기</button>
+          <button id="resume-no" class="btn ghost">새로 시작</button>
+        </div>
       </section>
 
       <!-- 경기 종료 -->
@@ -76,7 +114,9 @@
         <p id="end-score" class="score"></p>
         <p id="end-save" class="muted"></p>
         <div class="row">
+          <button id="tour-next-btn" class="btn hidden">🏆 대진표 보기</button>
           <button id="again-btn" class="btn">새 상대와 다시</button>
+          <button id="tour-try-btn" class="btn tour">🏆 토너먼트 도전</button>
           <button id="menu-btn" class="btn ghost">팀 다시 고르기</button>
         </div>
       </section>

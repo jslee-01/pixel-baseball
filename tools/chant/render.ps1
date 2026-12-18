@@ -6,8 +6,8 @@ $raw = Join-Path $Dir 'raw'
 New-Item -ItemType Directory -Force $raw | Out-Null
 $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(22050, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
 $variants = @(
-  @('-30%', '+52%'), @('-20%', '+60%'), @('-10%', '+56%'), @('+1%', '+64%'),
-  @('+10%', '+50%'), @('+20%', '+58%'), @('-25%', '+66%'), @('+5%', '+48%')
+  @('-30%', '+56%'), @('-20%', '+56%'), @('-10%', '+56%'), @('+1%', '+56%'),
+  @('+10%', '+56%'), @('+20%', '+56%'), @('-25%', '+56%'), @('+5%', '+56%')
 )
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.SelectVoice('Microsoft Heami Desktop')
