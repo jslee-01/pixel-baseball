@@ -62,3 +62,30 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 #controls { display: flex; align-items: center; justify-content: space-between; gap: 1em; padding: 8px 4px; min-height: 52px; }
 #pitch-pick, #bat-pick { display: flex; gap: .5em; }
 #help { margin: 0; font-size: clamp(10px, 1.8vmin, 14px); color: #a5a9c9; flex: 1; text-align: center; }
+
+/* 라인업 설정 */
+#lineup { gap: .6vmin; justify-content: flex-start; padding-top: 2.5vmin; }
+#lineup h2 { margin: 0; font-size: clamp(13px, 2.8vmin, 22px); color: #ffd23f; }
+#lineup-rows { display: flex; flex-direction: column; gap: .45vmin; width: min(96%, 820px); }
+.lu-row { display: flex; align-items: center; gap: .6vmin; font-size: clamp(10px, 1.75vmin, 14px); }
+.lu-num { width: 2.6em; color: #ffd23f; text-align: right; flex: none; }
+.lu-pos {
+  font: inherit; flex: none; width: 5.6em; padding: .12em .2em; border: 2px solid #000;
+  background: #f4f1de; color: #111;
+}
+.lu-trait {
+  font: inherit; flex: 1; cursor: pointer; padding: .15em .2em; border: 2px solid #000;
+  background: #2a2d4a; color: #a5a9c9; box-shadow: 2px 2px 0 #000;
+}
+.lu-trait.on { background: var(--tc); color: #111; }
+.lu-help { margin: 0; font-size: clamp(9px, 1.45vmin, 12px); color: #a5a9c9; width: min(96%, 820px); }
+
+/* 매치업 소개: 양 팀 라인업 */
+.intro-lu { display: flex; gap: 4vmin; }
+.intro-lu ol {
+  margin: 0; padding: .4em .8em; list-style: none; text-align: left; background: rgba(0, 0, 0, .35);
+  font-size: clamp(9px, 1.6vmin, 13px); min-width: 15em;
+}
+.intro-lu li { padding: .05em 0; }
+.intro-lu b { color: #ffd23f; display: inline-block; width: 1.4em; }
+.intro-lu i { font-style: normal; }

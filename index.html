@@ -27,12 +27,30 @@
         </div>
       </section>
 
+      <!-- 라인업 설정 -->
+      <section id="lineup" class="overlay hidden">
+        <h2><span id="lineup-team"></span> 라인업</h2>
+        <p class="muted">타자마다 포지션과 특징(최대 2개)을 고르세요</p>
+        <div id="lineup-rows"></div>
+        <p class="lu-help">발 빠름: 베이스 빨리 밟음·도루 유리 · 수비 좋음: 그 포지션 수비·송구 강함 · 홈런 타자: 장타 많음 · 교타자: 타이밍 판정이 넉넉함</p>
+        <div class="row">
+          <button id="lineup-back" class="btn ghost small">← 팀 선택</button>
+          <button id="lineup-default" class="btn ghost small">추천 라인업</button>
+          <button id="lineup-random" class="btn ghost small">랜덤</button>
+          <button id="lineup-go" class="btn big">경기 시작</button>
+        </div>
+      </section>
+
       <!-- 매치업 소개 -->
       <section id="intro" class="overlay hidden">
         <div class="vs">
           <div><small>원정 · 3루</small><strong id="intro-away"></strong></div>
           <span>VS</span>
           <div><small>홈 · 1루</small><strong id="intro-home"></strong></div>
+        </div>
+        <div class="intro-lu">
+          <ol id="intro-lu-away"></ol>
+          <ol id="intro-lu-home"></ol>
         </div>
         <p class="muted">5이닝 경기 · 초: 내가 투구 / 말: 내가 타격</p>
       </section>

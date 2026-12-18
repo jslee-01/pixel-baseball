@@ -709,7 +709,9 @@ function startGame() {
   S.inning = 1; S.half = 'top'; S.score = { my: 0, opp: 0 }; S.line = { my: [], opp: [] };
   S.hbpCount = 0; S.brawl = null; S.brawlPending = false;
   S.history = []; S.pendingEnd = false; S.particles = []; S.bubbles = [];
-  S.defense = { my: makeDefense(), opp: makeDefense() };
+  if (!S.roster) S.roster = { my: makeRoster(myLineup), opp: makeRoster(randomLineup()) };
+  S.order = { my: 0, opp: 0 }; S.paDone = false;
+  S.defense = { my: rosterDefense(S.roster.my), opp: rosterDefense(S.roster.opp) };
   makeFielders();
   S.screen = 'play';
   startHalf();
@@ -719,7 +721,7 @@ function startHalf() {
   S.outs = 0; S.balls = 0; S.strikes = 0; S.runners = []; S.flight = null; S.ball = null;
   S.closeHold = false; S.impact = null; S.post = null; S.var = null; S.hbpFx = null;
   S.steal = null; S.stealReq = false; S.bunt = false; S.bump = null; S.cs = null;
-  S.batterSpd = rollSpeed();
+  S.batterSpd = curBatter()?.spd ?? rollSpeed();
   S.line[batKey()][S.inning - 1] = 0;
   S.batterVisible = true; S.batterP = -1;
   for (const f of S.fielders) { f.x = f.home.x; f.y = f.home.y; f.target = null; }
@@ -730,7 +732,14 @@ function startHalf() {
   setPhase('between', 2.6);
 }
 
-function nextBatter() { S.balls = 0; S.strikes = 0; S.batterVisible = true; S.batterP = -1; S.batterSpd = rollSpeed(); }
+function nextBatter() { S.balls = 0; S.strikes = 0; S.batterVisible = true; S.batterP = -1; S.batterSpd = curBatter()?.spd ?? rollSpeed(); }
+// 타석이 끝났으면 다음 타순으로 (도루 실패로 이닝이 끝나면 같은 타자가 다음 이닝 선두)
+function advanceOrder() {
+  if (!S.paDone) return;
+  S.paDone = false;
+  const k = batKey();
+  S.order[k] = (S.order[k] + 1) % 9;
+}
 
 const inZone = (p) => p.x >= ZONE.x0 - 1 && p.x <= ZONE.x1 + 1 && p.y >= ZONE.y0 - 1 && p.y <= ZONE.y1 + 1;
 const PITCH_NAMES = { fast: '직구', curve: '커브', change: '체인지업' };
@@ -770,7 +779,8 @@ function cpuPitch() {
 }
 
 function userContact(diff, zoneOk) {
-  const ad = Math.abs(diff);
+  const ad = Math.abs(diff) / (batterHas('con') ? 1.3 : curBatter()?.pos === 'P' && !curBatter().traits.length ? 0.9 : 1);
+  const pw = batterHas('pow');
   let tier = ad < 0.04 ? 3 : ad < 0.085 ? 2 : ad < 0.14 ? 1 : 0;
   if (!zoneOk) tier = Math.max(0, tier - 1);
   if (tier === 0) return { kind: 'miss' };
@@ -778,6 +788,8 @@ function userContact(diff, zoneOk) {
   const r = Math.random();
   if (tier === 1 && r < 0.45) return { kind: 'FOUL', a: Math.abs(a) > 1 ? a : (a < 0 ? -1 : 1) * rand(1.1, 1.4) };
   if (Math.abs(a) > 1) return { kind: 'FOUL', a };
+  if (tier === 3 && pw) return { kind: r < 0.46 ? 'HR' : r < 0.66 ? '2B' : r < 0.9 ? '1B' : 'FO', a };
+  if (tier === 2 && pw) return { kind: r < 0.13 ? 'HR' : r < 0.3 ? '2B' : r < 0.52 ? '1B' : r < 0.8 ? 'FO' : 'GO', a };
   if (tier === 3) return { kind: r < 0.26 ? 'HR' : r < 0.5 ? '2B' : r < 0.57 ? '3B' : r < 0.9 ? '1B' : 'FO', a };
   if (tier === 2) return { kind: r < 0.04 ? 'HR' : r < 0.16 ? '2B' : r < 0.48 ? '1B' : r < 0.74 ? 'FO' : 'GO', a };
   return { kind: r < 0.6 ? '1B' : r < 0.8 ? 'GO' : 'FO', a };
@@ -790,20 +802,23 @@ function cpuDecide(p) {
   S.history.push(p.type);
   if (p.hbp) return null;
   // 무사에 주자가 있으면 가끔 희생번트
-  if (S.outs === 0 && S.runners.some((r) => r.base === 1 || r.base === 2) && Math.random() < 0.22) {
+  if (S.outs === 0 && S.runners.some((r) => r.base === 1 || r.base === 2) && !batterHas('pow') && Math.random() < (curBatter()?.pos === 'P' ? 0.6 : 0.2)) {
     S.bunt = true;
     return { contactAt: p.dur, res: buntResult(p), cpu: true, animated: true, done: false, bunt: true };
   }
   if (Math.random() > (p.inZone ? 0.78 : 0.3)) return null;
   let contactP = p.inZone ? 0.86 - 0.3 * Math.min(d, 1) : 0.36;
   if (guess) contactP += 0.08; else if (p.type !== 'fast') contactP -= 0.06;
+  if (batterHas('con')) contactP += 0.1;
+  else if (curBatter()?.pos === 'P' && !curBatter().traits.length) contactP -= 0.12;
+  const pw = batterHas('pow');
   let res;
   if (Math.random() > contactP) res = { kind: 'miss' };
   else if (Math.random() < 0.27) res = { kind: 'FOUL', a: (Math.random() < 0.5 ? -1 : 1) * rand(1.1, 1.4) };
   else {
     const q = Math.random() + (guess ? 0.14 : 0) + (p.inZone ? (1 - Math.min(d, 1)) * 0.12 : -0.2);
     const a = rand(-0.9, 0.9);
-    res = q > 1.06 ? { kind: 'HR', a } : q > 0.92 ? { kind: Math.random() < 0.15 ? '3B' : '2B', a } : q > 0.66 ? { kind: '1B', a } : { kind: Math.random() < 0.5 ? 'GO' : 'FO', a };
+    res = q > (pw ? 0.97 : 1.08) ? { kind: 'HR', a } : q > (pw ? 0.86 : 0.92) ? { kind: Math.random() < 0.15 ? '3B' : '2B', a } : q > 0.66 ? { kind: '1B', a } : { kind: Math.random() < 0.5 ? 'GO' : 'FO', a };
   }
   const err = res.kind === 'miss' ? (Math.random() < 0.5 ? -1 : 1) * rand(0.09, 0.16) : rand(-0.03, 0.03);
   return { contactAt: p.dur + err, res, cpu: true, animated: false, done: false };
@@ -861,6 +876,67 @@ function setPose(f, pose, extra = {}) { f.pose = pose; f.poseT = 0; Object.assig
 function shortOf(f, to, by) {
   const d = dist(f, to) || 1;
   return { x: to.x - ((to.x - f.x) / d) * by, y: to.y - ((to.y - f.y) / d) * by };
+}
+
+// ================= 라인업 (1~9번 타자: 포지션 + 특징) =================
+const POS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF'];
+const POS_NAME = { P: '투수', C: '포수', '1B': '1루수', '2B': '2루수', SS: '유격수', '3B': '3루수', LF: '좌익수', CF: '중견수', RF: '우익수' };
+const TRAITS = { spd: '발 빠름', def: '수비 좋음', pow: '홈런 타자', con: '교타자' };
+const TRAIT_SHORT = { spd: '빠름', def: '수비', pow: '홈런', con: '교타' };
+const TRAIT_COLOR = { spd: '#ffd23f', def: '#7ee081', pow: '#ff8c8c', con: '#9ad1ff' };
+const MAX_TRAITS = 2;
+const DEFAULT_LINEUP = [
+  { pos: 'CF', traits: ['spd'] },
+  { pos: '2B', traits: ['con', 'def'] },
+  { pos: 'RF', traits: ['spd', 'pow'] },
+  { pos: '1B', traits: ['pow'] },
+  { pos: '3B', traits: ['pow', 'con'] },
+  { pos: 'LF', traits: ['con'] },
+  { pos: 'C', traits: ['def'] },
+  { pos: 'SS', traits: ['def', 'spd'] },
+  { pos: 'P', traits: [] },
+];
+// 타순에 어울리는 특징을 확률적으로 골라 무작위 라인업 생성 (상대 팀, 랜덤 버튼)
+function randomLineup() {
+  const pos = [...POS].sort(() => Math.random() - 0.5);
+  // 투수는 보통 9번
+  const pi = pos.indexOf('P'); if (Math.random() < 0.8) { [pos[pi], pos[8]] = [pos[8], pos[pi]]; }
+  const favor = (i) => (i < 2 ? ['spd', 'spd', 'con', 'con', 'def'] : i < 6 ? ['pow', 'pow', 'con', 'spd', 'def'] : ['def', 'def', 'spd', 'con', 'pow']);
+  return pos.map((p, i) => {
+    const n = p === 'P' ? (Math.random() < 0.7 ? 0 : 1) : Math.random() < 0.2 ? 0 : Math.random() < 0.65 ? 1 : 2;
+    const traits = [];
+    while (traits.length < n) { const t = pick(favor(i)); if (!traits.includes(t)) traits.push(t); }
+    return { pos: p, traits };
+  });
+}
+function loadLineup() {
+  try {
+    const v = JSON.parse(localStorage.getItem('pb_lineup') || 'null');
+    if (Array.isArray(v) && v.length === 9 && new Set(v.map((x) => x.pos)).size === 9 && v.every((x) => POS.includes(x.pos) && Array.isArray(x.traits))) {
+      return v.map((x) => ({ pos: x.pos, traits: x.traits.filter((t) => TRAITS[t]).slice(0, MAX_TRAITS) }));
+    }
+  } catch (e) { /* 저장된 값이 깨졌으면 기본값 */ }
+  return DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] }));
+}
+function saveLineup(l) { try { localStorage.setItem('pb_lineup', JSON.stringify(l)); } catch (e) { /* 저장 불가 환경 */ } }
+
+// 경기용 선수 능력치로 변환: 주력 spd, 수비력 def (1.0 = 평균)
+function makeRoster(lineup) {
+  return lineup.map((x, i) => {
+    const has = (t) => x.traits.includes(t);
+    return {
+      num: i + 1, pos: x.pos, traits: [...x.traits],
+      spd: has('spd') ? rand(1.18, 1.3) : x.pos === 'P' ? rand(0.8, 0.9) : rand(0.9, 1.06),
+      def: has('def') ? rand(1.18, 1.3) : rand(0.9, 1.05),
+    };
+  });
+}
+const rosterDefense = (roster) => Object.fromEntries(roster.map((p) => [p.pos, p.def]));
+const curBatter = () => (S.order ? S.roster?.[batKey()]?.[S.order[batKey()]] : null);
+const batterHas = (t) => !!curBatter()?.traits.includes(t);
+function batterLabel(b, long = false) {
+  if (!b) return '';
+  return `${b.num}번 ${long ? POS_NAME[b.pos] : POS_NAME[b.pos].replace(/수$/, '')}`;
 }
 
 // --- 선수 능력치: 타자 주력(spd), 수비수 수비력(def). 1.0이 평균
@@ -964,6 +1040,7 @@ function startFlight(res) {
       }
     }
   }
+  if (k !== 'FOUL') S.paDone = true;
   S.flight = { res, from, to, h, dur, t: 0, fielder, cover, cover2 };
   S.batterVisible = k === 'FOUL';
   if (k !== 'FOUL') S.batterRunner = { pos: 0, speed: (k === 'GO' ? 0.56 : k === 'BUNT' ? 0.6 : 0.8) * S.batterSpd, spd: S.batterSpd };
@@ -1417,6 +1494,7 @@ function resolveCount(kind) {
   if (kind === 'hbp') {
     stealDone();
     sfx.mitt(); sfx.out();
+    S.paDone = true;
     S.hbpCount = (S.hbpCount || 0) + 1;
     if (S.hbpCount >= 2) S.brawlPending = true;
     showMsg('몸에 맞는 공!', S.hbpCount >= 2 ? `오늘만 벌써 ${S.hbpCount}번째 데드볼!` : '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
@@ -1428,6 +1506,7 @@ function resolveCount(kind) {
   if (kind === 'ball') {
     S.balls++;
     if (S.balls >= 4) {
+      S.paDone = true;
       showMsg('볼넷!', '1루로 걸어갑니다', { color: '#9ad1ff' });
       walk(batTeam());
       stealDone();
@@ -1440,7 +1519,7 @@ function resolveCount(kind) {
     if (S.strikes < 2) S.strikes++;
     showMsg('파울', '', { big: false, color: '#ffffff', dur: 0.9 });
   } else if (kind === 'buntFoul' && S.strikes >= 2) {
-    S.strikes = 3;
+    S.strikes = 3; S.paDone = true;
     excite(fs, 0.9, '삼진!!');
     recordOut('스리번트 파울 삼진!');
     return afterPlay();
@@ -1451,6 +1530,7 @@ function resolveCount(kind) {
     S.strikes++;
     const look = kind === 'strike';
     if (S.strikes >= 3) {
+      S.paDone = true;
       excite(fs, 0.9, '삼진!!');
       recordOut(look ? '루킹 삼진!' : '헛스윙 삼진!');
       return stealOr(() => afterPlay(), true);
@@ -1474,6 +1554,7 @@ function scoreRun(r) {
 }
 
 function afterPlay() {
+  advanceOrder();
   S.closeHold = false;
   S.bump = null; S.cs = null;
   S.bunt = false; S.stealReq = false; S.steal = null;
@@ -1766,8 +1847,20 @@ function renderClose() {
   }
   // 타자 주력 표시
   if (S.batterVisible && S.phase !== 'flight') {
-    const tag = S.batterSpd > 1.12 ? '⚡ 준족' : S.batterSpd < 0.92 ? '🐢 느린 발' : '';
-    if (tag) txt(tag, 6, HH - 16, { size: 12, color: S.batterSpd > 1.12 ? '#ffd23f' : '#cfd3ff', align: 'left' });
+    const b = curBatter();
+    if (b) {
+      R(4, HH - 30, 122, 26, 'rgba(12,12,20,0.8)'); R(4, HH - 30, 3, 26, batT.main);
+      txt(`${b.num}번 타자`, 11, HH - 28, { size: 12, color: '#ffffff', align: 'left', outline: false });
+      txt(POS_NAME[b.pos], 72, HH - 27, { size: 10, font: 'Galmuri9', color: '#a5a9c9', align: 'left', outline: false });
+      let tx = 11;
+      if (!b.traits.length) txt('평범한 타자', tx, HH - 15, { size: 8, font: 'Galmuri7', color: '#a5a9c9', align: 'left', outline: false });
+      for (const t of b.traits) {
+        const w = TRAITS[t].length * 8 + 6;
+        R(tx, HH - 16, w, 10, TRAIT_COLOR[t]);
+        txt(TRAITS[t], tx + w / 2, HH - 15, { size: 8, font: 'Galmuri7', color: '#111111', outline: false });
+        tx += w + 3;
+      }
+    }
   }
 
   // 조준점
@@ -1916,6 +2009,14 @@ function drawHUD() {
   });
 
   if (S.screen !== 'play') return;
+  // 전광판 아래: 지금 타석의 타자
+  const cb = curBatter();
+  if (cb && !isClose()) {
+    R(x0, y0 + 39, 144, 12, 'rgba(12,12,20,0.85)');
+    const tag = cb.traits.map((t) => TRAIT_SHORT[t]).join('·');
+    txt(`${batterLabel(cb, true)}${tag ? '  ' : ''}`, x0 + 5, y0 + 40, { size: 10, font: 'Galmuri9', color: '#ffffff', align: 'left', outline: false });
+    if (tag) txt(tag, x0 + 139, y0 + 40, { size: 10, font: 'Galmuri9', color: TRAIT_COLOR[cb.traits[0]], align: 'right', outline: false });
+  }
   // 왼쪽: 이닝 & 카운트
   R(3, 3, 64, 38, 'rgba(12,12,20,0.85)');
   txt(`${S.inning}회${S.half === 'top' ? '초 ▲' : '말 ▼'}`, 35, 5, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false });
@@ -1938,6 +2039,55 @@ function drawHUD() {
 // ================= UI (오버레이) =================
 const $ = (id) => document.getElementById(id);
 let selected = 0;
+// --- 라인업 설정 화면
+let myLineup = loadLineup();
+function buildLineupUI() {
+  const box = $('lineup-rows');
+  box.innerHTML = '';
+  myLineup.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'lu-row';
+    const num = document.createElement('span');
+    num.className = 'lu-num'; num.textContent = `${i + 1}번`;
+    const sel = document.createElement('select');
+    sel.className = 'lu-pos';
+    for (const k of POS) { const o = document.createElement('option'); o.value = k; o.textContent = POS_NAME[k]; if (k === p.pos) o.selected = true; sel.appendChild(o); }
+    sel.onchange = () => {
+      // 포지션은 한 명씩: 이미 쓰는 타자와 서로 바꿈
+      const other = myLineup.find((x, j) => j !== i && x.pos === sel.value);
+      if (other) other.pos = p.pos;
+      p.pos = sel.value;
+      saveLineup(myLineup); buildLineupUI();
+    };
+    row.append(num, sel);
+    for (const [k, name] of Object.entries(TRAITS)) {
+      const b = document.createElement('button');
+      const on = p.traits.includes(k);
+      b.className = 'lu-trait' + (on ? ' on' : '');
+      b.style.setProperty('--tc', TRAIT_COLOR[k]);
+      b.textContent = name;
+      b.onclick = () => {
+        if (on) p.traits = p.traits.filter((t) => t !== k);
+        else { if (p.traits.length >= MAX_TRAITS) p.traits.shift(); p.traits.push(k); }
+        saveLineup(myLineup); buildLineupUI();
+      };
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  });
+}
+function openLineup() {
+  sfx.init();
+  S.my = myTeamFromUI();
+  $('lineup-team').textContent = S.my.name;
+  buildLineupUI();
+  $('title').classList.add('hidden');
+  $('lineup').classList.remove('hidden');
+}
+function lineupText(roster) {
+  return roster.map((p) => `<li><b>${p.num}</b> ${POS_NAME[p.pos]}${p.traits.length ? ' · ' + p.traits.map((t) => `<i style="color:${TRAIT_COLOR[t]}">${TRAITS[t]}</i>`).join(' ') : ''}</li>`).join('');
+}
+
 
 function buildTeamGrid() {
   const grid = $('team-grid');
@@ -1996,15 +2146,17 @@ function beginMatch(keepTeam) {
   sfx.init();
   if (!keepTeam) S.my = myTeamFromUI();
   S.opp = chooseOpponent(S.my);
+  S.roster = { my: makeRoster(myLineup), opp: makeRoster(randomLineup()) };
+  $('intro-lu-away').innerHTML = lineupText(S.roster.opp); $('intro-lu-home').innerHTML = lineupText(S.roster.my);
   renderBackground(); genFans();
-  $('title').classList.add('hidden'); $('end').classList.add('hidden');
+  $('title').classList.add('hidden'); $('end').classList.add('hidden'); $('lineup').classList.add('hidden');
   $('intro-away').textContent = S.opp.name; $('intro-home').textContent = S.my.name;
   $('intro').classList.remove('hidden');
   S.screen = 'intro';
   S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 };
   excite('L', 1, `${S.opp.abbr} 파이팅!`); excite('R', 1.2, `${S.my.abbr} 파이팅!`);
   sfx.charge();
-  setTimeout(() => { $('intro').classList.add('hidden'); startGame(); }, 2400);
+  setTimeout(() => { $('intro').classList.add('hidden'); startGame(); }, 4200);
 }
 
 async function finishGame() {
@@ -2056,7 +2208,11 @@ cv.addEventListener('pointerdown', (e) => { e.preventDefault(); userAction(); })
 document.querySelectorAll('.pitch').forEach((b) => b.addEventListener('click', () => { b.blur(); setPitchType(b.dataset.type); }));
 $('bunt-btn').onclick = (e) => { e.currentTarget.blur(); toggleBunt(); };
 $('steal-btn').onclick = (e) => { e.currentTarget.blur(); requestSteal(); };
-$('start-btn').onclick = () => beginMatch(false);
+$('start-btn').onclick = () => openLineup();
+$('lineup-go').onclick = () => beginMatch(true);
+$('lineup-back').onclick = () => { $('lineup').classList.add('hidden'); $('title').classList.remove('hidden'); };
+$('lineup-default').onclick = () => { myLineup = DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] })); saveLineup(myLineup); buildLineupUI(); };
+$('lineup-random').onclick = () => { myLineup = randomLineup(); saveLineup(myLineup); buildLineupUI(); };
 $('again-btn').onclick = () => beginMatch(true);
 $('menu-btn').onclick = () => {
   $('end').classList.add('hidden'); $('title').classList.remove('hidden');
