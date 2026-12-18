@@ -12,6 +12,7 @@ $variants = @(
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $s.SelectVoice('Microsoft Heami Desktop')
 foreach ($t in $texts) {
+  if (-not $t.text) { continue }  # 목소리 없는 항목 (박수만)
   $i = 0
   foreach ($v in $variants) {
     $out = Join-Path $raw ("{0}_{1}.wav" -f $t.key, $i)

@@ -132,25 +132,26 @@ export class Sound {
 
   // 팀 하나의 구호 음원을 모두 미리 불러오기 (기본 팀: teamN_종류, 직접 지은 팀: 공용 g_종류)
   preloadChants(key) {
-    for (const kind of ['fight', 'best', 'hr', 'hit']) this.loadChant(key ? `${key}_${kind}` : `g_${kind}`);
+    if (!key) return this.loadChant('g_claps');
+    for (const kind of ['fight', 'best', 'hr', 'hit']) this.loadChant(`${key}_${kind}`);
   }
 
-  // 이름을 빠르게 외침. 다 말하면(또는 최대 1.3초 뒤) 끝남
+  // 구호를 빠르게 외침. 다 말하면(또는 최대 2.2초 뒤) 끝남
   _shout(text, home) {
     return new Promise((done) => {
       const syn = window.speechSynthesis, voice = this._koVoice();
       if (!syn || !voice) return done(false);
       syn.cancel();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'ko-KR'; u.voice = voice; u.rate = 1.6; u.pitch = home ? 1.1 : 0.8; u.volume = 1;
-      const timer = setTimeout(() => done(true), 1300);
+      u.lang = 'ko-KR'; u.voice = voice; u.rate = 1.45; u.pitch = home ? 1.1 : 0.8; u.volume = 1;
+      const timer = setTimeout(() => done(true), 2200);
       u.onend = u.onerror = () => { clearTimeout(timer); done(true); };
       syn.speak(u);
     });
   }
 
   // 응원 구호 — kind: fight "OO 화이팅!" / best "최강 OO!" / hr "OO 홈런!" / hit "OO 안타!"
-  // 기본 8팀은 팀별 떼창 음원, 직접 지은 팀 이름은 음성으로 이름을 외치고 공용 떼창을 붙임
+  // 기본 8팀은 팀별 떼창 음원, 직접 지은 팀 이름은 음성이 구호 전체를 외치고 함성·박수를 붙임
   async chant(name, home = true, key = null, kind = 'fight') {
     if (!this.ac || this.muted) return;
     if (key) {
@@ -159,19 +160,12 @@ export class Sound {
       if (this.muted) return;
       if (buf) return this._playBuf(buf, 0, home);
     }
-    this.loadChant(`g_${kind}`);
-    const g = await this.chants[`g_${kind}`];
+    // 직접 지은 팀 이름: 음성이 구호 전체를 외친 뒤 함성 + 박수 "짝짝 짝짝짝"(g_claps)
+    this.loadChant('g_claps');
+    const g = await this.chants.g_claps;
     if (this.muted) return;
-    if (kind === 'best') {
-      // "최강!"(떼창) → 이름(음성) → 박수
-      if (g) { this._playBuf(g, 0, home); await new Promise((r) => setTimeout(r, g.duration * 750)); }
-      await this._shout(`${name}!`, home);
-      if (this.muted) return;
-      [0, 0.2, 0.55, 0.75, 0.95].forEach((w) => this.clap(w, 1.2));
-      return;
-    }
-    // 이름(음성) → "화이팅!/홈런!/안타!"(떼창 + 박수)
-    const spoke = await this._shout(`${name}!`, home);
+    const text = { fight: `${name} 화이팅!`, best: `최강 ${name}!`, hr: `${name} 홈런!`, hit: `${name} 안타!` }[kind] || `${name} 화이팅!`;
+    const spoke = await this._shout(text, home);
     if (this.muted) return;
     if (g) return this._playBuf(g, spoke ? 0 : 0.1, home);
     // 음원을 못 불러오면 예전 방식 (나팔 박자 + 박수)

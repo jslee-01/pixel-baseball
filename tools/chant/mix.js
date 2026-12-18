@@ -74,8 +74,9 @@ function reverb(x, wet = 0.35) {
 const texts = JSON.parse(fs.readFileSync(path.join(dir, 'texts.json'), 'utf8'));
 for (const t of texts) {
   const vars = [];
-  for (let i = 0; i < 8; i++) vars.push(trim(readWav(path.join(dir, 'raw', `${t.key}_${i}.wav`))));
-  const speechLen = Math.max(...vars.map((v) => v.length));
+  const voices = t.voices !== false; // false면 목소리 없이 함성+박수만 (직접 지은 팀 이름용)
+  if (voices) for (let i = 0; i < 8; i++) vars.push(trim(readWav(path.join(dir, 'raw', `${t.key}_${i}.wav`))));
+  const speechLen = voices ? Math.max(...vars.map((v) => v.length)) : Math.round(0.2 * SR);
   const claps = t.claps !== false;
   const pre = Math.round(0.15 * SR); // 시작 전 함성이 차오르는 구간
   const clapTimes = [0, 0.2, 0.55, 0.75, 0.95]; // 짝짝 짝짝짝
@@ -84,22 +85,31 @@ for (const t of texts) {
   const ends = [];
 
   // 목소리 26명: 굵은 목소리(남성 느낌) 절반 + 높은 목소리 절반, 시작 시점 조금씩 어긋나게
-  const N = 26;
+  const N = voices ? 26 : 0;
   for (let k = 0; k < N; k++) {
     const v = vars[Math.floor(rnd() * vars.length)];
-    const r = k < N / 2 ? rr(0.74, 0.86) : rr(0.95, 1.1);
+    const r = k < N / 2 ? rr(0.84, 0.92) : rr(0.97, 1.06); // 너무 늘어지면 말이 뭉개져서 범위를 좁힘
     const y = resample(v, r);
-    const off = pre + Math.round(rr(-0.03, 0.09) * SR);
+    const off = pre + Math.round(rr(-0.02, 0.05) * SR);
     const g = rr(0.35, 1) / Math.sqrt(N) * 1.6;
     for (let i = 0; i < y.length && off + i < total; i++) if (off + i >= 0) mix[off + i] += y[i] * g;
     ends.push(off + y.length);
   }
   // 대부분 목소리가 끝난 직후 박수 시작, 박수 뒤 1.3초에서 끝냄
+  if (!voices) ends.push(pre);
   ends.sort((a, b) => a - b);
   const clapStart = ends[Math.floor(ends.length * 0.8)] + Math.round(0.05 * SR);
   total = claps ? clapStart + Math.round(1.15 * SR) : ends[ends.length - 1] + Math.round(0.3 * SR);
   mix = mix.slice(0, total);
   lowpass(mix, 3800); // 멀리서 들리는 관중석 느낌
+  // 선창 목소리 2명: 변형 없이 또렷하게 얹어 구호 전체가 알아들리게 (관중 목소리와 비슷한 크기)
+  if (voices) {
+    const lead = new Float32Array(total);
+    [[vars[3], 1], [vars[0], 0.92]].forEach(([v, r]) => { const y = resample(v, r); for (let i = 0; i < y.length && pre + i < total; i++) lead[pre + i] += y[i] * 0.5; });
+    const rms = (x, a, b) => { let q = 0; for (let i = a; i < b; i++) q += x[i] * x[i]; return Math.sqrt(q / Math.max(1, b - a)); };
+    const k = (rms(mix, pre, clapStart) / (rms(lead, pre, clapStart) || 1)) * 1.1;
+    for (let i = 0; i < total; i++) mix[i] += lead[i] * k;
+  }
 
   // 함성 바닥 소리 (대역 제한 노이즈, 구호 시작에 맞춰 차오르고 끝에 잦아듦)
   let lp1 = 0, lp2 = 0;

@@ -31,8 +31,5 @@
  { "key": "team7_best", "text": "최강 사막!" },
  { "key": "team7_hr", "text": "사막 홈런!" },
  { "key": "team7_hit", "text": "사막 안타!" },
- { "key": "g_fight", "text": "화이팅!" },
- { "key": "g_hr", "text": "홈런!" },
- { "key": "g_hit", "text": "안타!" },
- { "key": "g_best", "text": "최강!", "claps": false }
+ { "key": "g_claps", "text": "", "voices": false }
 ]
