@@ -886,8 +886,17 @@ function cpuDecide(p) {
     S.bunt = true;
     return { contactAt: p.dur, res: buntResult(p), cpu: true, animated: true, done: false, bunt: true };
   }
-  if (Math.random() > (p.inZone ? 0.78 : 0.3)) return null;
-  let contactP = p.inZone ? 0.86 - 0.3 * Math.min(d, 1) : 0.36;
+  // 존 밖 유인구: 존에 가까울수록, 변화구일수록, 2스트라이크일수록 잘 속아서 따라 나옴 (교타자는 덜 속음)
+  const off = Math.max(0, d - 1); // 존 밖으로 벗어난 정도 (0 = 존 경계)
+  let chase = off < 0.5 ? 0.55 : off < 1 ? 0.4 : 0.2;
+  if (p.type !== 'fast') chase *= 1.25;
+  if (S.strikes >= 2) chase += 0.15;
+  if (S.balls >= 3) chase -= 0.15;
+  if (batterHas('con')) chase -= 0.08;
+  chase = clamp(chase - 0.02 * (S.lvl || 0), 0.05, 0.8); // 토너먼트 난이도가 오르면 조금 덜 속음
+  if (Math.random() > (p.inZone ? 0.78 : chase)) return null;
+  // 따라 나온 유인구는 대부분 헛스윙, 맞혀도 파울·빗맞은 타구
+  let contactP = p.inZone ? 0.86 - 0.3 * Math.min(d, 1) : Math.max(0.08, 0.3 - off * 0.2);
   if (guess) contactP += 0.08; else if (p.type !== 'fast') contactP -= 0.06;
   if (batterHas('con')) contactP += 0.1;
   contactP += 0.035 * (S.lvl || 0); // 토너먼트 난이도
@@ -1629,6 +1638,9 @@ function resolveCount(kind) {
     let sub = '';
     if (!look && userB && S.swing && S.swing.res.kind === 'miss') {
       sub = !p.inZone && Math.abs(S.swing.diff) < 0.13 ? '볼에 속았어요' : S.swing.diff < 0 ? '너무 빨랐어요' : '너무 늦었어요';
+    } else if (!look && !userB && !p.inZone) {
+      sub = '유인구에 속았다!';
+      excite(fs, 0.5, '속았다!');
     }
     showMsg(look ? '스트라이크!' : '헛스윙!', sub, { big: false, color: '#ffd23f', dur: 1 });
   }
