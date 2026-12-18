@@ -2143,27 +2143,69 @@ function buildTeamGrid() {
     b.style.setProperty('--main', t.main);
     b.style.setProperty('--accent', t.accent);
     b.textContent = t.name;
-    b.onclick = () => { selected = i; buildTeamGrid(); setDecor(); };
+    b.onclick = () => { selected = i; buildTeamGrid(); buildCustomColors(); setDecor(); };
     grid.appendChild(b);
   });
 }
 
+// ===== 직접 입력 팀 색깔 =====
+const CUSTOM_MAINS = ['#24348f', '#1e88e5', '#0f8b8d', '#2f7d32', '#c62a2a', '#8b1e3f', '#e86a10', '#d9478f', '#6a3fb5', '#a8742d', '#56606e', '#1a1a1a'];
+const CUSTOM_ACCENTS = ['#ffd23f', '#ffffff', '#ff9f1c', '#ff6b6b', '#7cfc8a', '#3de0ff', '#e0e0ff', '#1a1a1a'];
+let customColor = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem('pb_custom_color') || 'null');
+    if (v && CUSTOM_MAINS.includes(v.main) && CUSTOM_ACCENTS.includes(v.accent)) return v;
+  } catch (e) { /* 무시 */ }
+  return null; // 아직 안 고르면 선택된 팀 색을 그대로 씀
+})();
+function customName() { return $('custom-name').value.trim().replace(/\s+/g, ' '); }
+function effectiveCustomColor() { return customColor || { main: TEAMS[selected].main, accent: TEAMS[selected].accent }; }
+function buildCustomColors() {
+  const name = customName();
+  $('custom-colors').classList.toggle('hidden', !name);
+  const cur = effectiveCustomColor();
+  const fill = (boxId, list, key) => {
+    const box = $(boxId);
+    box.innerHTML = '';
+    list.forEach((c) => {
+      const b = document.createElement('button');
+      b.className = 'swatch' + (cur[key] === c ? ' on' : '');
+      b.style.setProperty('--c', c);
+      b.title = c;
+      b.onclick = () => {
+        customColor = { ...effectiveCustomColor(), [key]: c };
+        try { localStorage.setItem('pb_custom_color', JSON.stringify(customColor)); } catch (e) { /* 무시 */ }
+        buildCustomColors(); setDecor();
+      };
+      box.appendChild(b);
+    });
+  };
+  fill('cc-main', CUSTOM_MAINS, 'main');
+  fill('cc-accent', CUSTOM_ACCENTS, 'accent');
+  const pv = $('cc-preview');
+  pv.textContent = name || '우리 팀';
+  pv.style.setProperty('--main', cur.main);
+  pv.style.setProperty('--accent', cur.accent);
+}
+
 function myTeamFromUI() {
   const base = TEAMS[selected];
-  const custom = $('custom-name').value.trim().replace(/\s+/g, ' ');
+  const custom = customName();
   if (!custom) return { ...base };
   const abbr = short2(custom);
-  return { ...base, name: custom, abbr };
+  return { ...base, ...effectiveCustomColor(), name: custom, abbr };
 }
 
 function chooseOpponent(my) {
   const pool = TEAMS.filter((t, i) => i !== selected && t.name !== my.name);
-  return { ...pick(pool) };
+  const diff = pool.filter((t) => t.main !== my.main); // 같은 색 팀끼리 붙지 않게
+  return { ...pick(diff.length ? diff : pool) };
 }
 
 function setDecor() {
   S.my = myTeamFromUI();
   S.opp = TEAMS[(selected + 1) % TEAMS.length];
+  if (S.opp.main === S.my.main) S.opp = TEAMS[(selected + 2) % TEAMS.length];
   renderBackground(); genFans();
 }
 
@@ -2279,6 +2321,8 @@ function frame(now) {
 
 S.screen = 'attract';
 buildTeamGrid();
+buildCustomColors();
+$('custom-name').addEventListener('input', () => { buildCustomColors(); setDecor(); });
 makeFielders();
 setDecor();
 updateControls();
