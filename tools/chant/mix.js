@@ -76,7 +76,8 @@ for (const t of texts) {
   const vars = [];
   for (let i = 0; i < 8; i++) vars.push(trim(readWav(path.join(dir, 'raw', `${t.key}_${i}.wav`))));
   const speechLen = Math.max(...vars.map((v) => v.length));
-  const pre = Math.round(0.35 * SR); // 시작 전 함성이 차오르는 구간
+  const claps = t.claps !== false;
+  const pre = Math.round(0.15 * SR); // 시작 전 함성이 차오르는 구간
   const clapTimes = [0, 0.2, 0.55, 0.75, 0.95]; // 짝짝 짝짝짝
   let total = pre + speechLen * 2 + Math.round(2 * SR);
   let mix = new Float32Array(total);
@@ -96,7 +97,7 @@ for (const t of texts) {
   // 대부분 목소리가 끝난 직후 박수 시작, 박수 뒤 1.3초에서 끝냄
   ends.sort((a, b) => a - b);
   const clapStart = ends[Math.floor(ends.length * 0.8)] + Math.round(0.05 * SR);
-  total = clapStart + Math.round(1.3 * SR);
+  total = claps ? clapStart + Math.round(1.15 * SR) : ends[ends.length - 1] + Math.round(0.3 * SR);
   mix = mix.slice(0, total);
   lowpass(mix, 3800); // 멀리서 들리는 관중석 느낌
 
@@ -104,13 +105,13 @@ for (const t of texts) {
   let lp1 = 0, lp2 = 0;
   for (let i = 0; i < total; i++) {
     const tt = i / SR;
-    const env = Math.min(1, tt / 0.35) * (i > clapStart ? Math.max(0.35, 1 - (i - clapStart) / SR / 1.2) : 1);
+    const env = Math.min(1, tt / 0.15) * (i > clapStart ? Math.max(0.35, 1 - (i - clapStart) / SR / 1.2) : 1);
     const n = rnd() * 2 - 1;
     lp1 += 0.12 * (n - lp1); lp2 += 0.03 * (lp1 - lp2); // 대략 300~1500Hz 웅성거림
     mix[i] += (lp1 - lp2) * 0.55 * env;
   }
   // 박수: 수십 명이 조금씩 어긋나게 치는 짧은 노이즈
-  for (const ct of clapTimes) {
+  for (const ct of claps ? clapTimes : []) {
     for (let c = 0; c < 40; c++) {
       const s0 = clapStart + Math.round((ct + rr(-0.025, 0.03)) * SR);
       const len = Math.round(0.035 * SR), g = rr(0.09, 0.17);
@@ -126,7 +127,7 @@ for (const t of texts) {
   // 정규화 + 부드러운 클리핑, 끝 페이드아웃
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
-  const fade = Math.round(0.25 * SR);
+  const fade = Math.round((claps ? 0.25 : 0.08) * SR);
   out = out.map((v, i) => Math.tanh((v / peak) * 2.2) * 0.9 * Math.min(1, (total - i) / fade));
   writeWav(path.join(outDir, `${t.key}.wav`), out);
   console.log(t.key, (total / SR).toFixed(2) + 's', Math.round((44 + total * 2) / 1024) + 'KB');

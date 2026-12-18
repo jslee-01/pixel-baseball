@@ -466,20 +466,27 @@ function drawLeader(side) {
 }
 
 const CHEERS = (t) => [`${t.abbr} 파이팅!`, '가자!!', `최강 ${t.abbr}!`, '안타! 안타!', '홈런 가자!', '와아아!', '♪♪♪', '할 수 있다!'];
-// 기본 팀이면 그 팀 떼창 음원 파일 이름, 직접 지은 팀 이름이면 null
+// 기본 팀이면 그 팀 떼창 음원 파일 앞부분(team0 → team0_fight.wav 등), 직접 지은 팀 이름이면 null
 function chantKey(team) {
   const i = TEAMS.findIndex((t) => t.name === team.name);
   return i >= 0 ? `team${i}` : null;
 }
-// 응원석 한쪽이 다 같이 "OO 화이팅!" (말풍선 + 소리)
-function chant(side) {
+const CHANT_TEXT = {
+  fight: (a) => `${a} 화이팅!`,
+  best: (a) => `최강 ${a}!`,
+  hr: (a) => `${a} 홈런!`,
+  hit: (a) => `${a} 안타!`,
+};
+// 응원석 한쪽이 다 같이 구호 (말풍선 + 떼창): fight 화이팅 / best 최강 / hr 홈런 / hit 안타
+function chant(side, kind = 'fight') {
   const team = side === 'R' ? S.my : S.opp;
-  const text = `${team.abbr} 화이팅!`;
+  const text = CHANT_TEXT[kind](team.abbr);
   S.ex[side] = Math.min(1.6, S.ex[side] + 0.7);
   S.bubbles = S.bubbles.filter((b) => b.side !== side);
   for (let i = 0; i < 3; i++) addBubble(side, text);
-  sfx.chant(team.abbr, side === 'R', chantKey(team));
+  sfx.chant(team.abbr, side === 'R', chantKey(team), kind);
 }
+function queueChant(side, kind, delay) { S.chantQ = { side, kind, t: delay }; }
 
 function addBubble(side, text) {
   if (S.bubbles.filter((b) => b.side === side).length >= 3) return;
@@ -1175,9 +1182,9 @@ function onFlightLanded() {
   if (k === 'FO') {
     S.ball = null; S.flight = null; fl.hasBall = true; fl.target = null;
     let text = '플라이 아웃';
-    if (f.res.robbed) { text = '홈런 강탈!!!'; excite(fs, 1.6, '홈런을 훔쳤다!!'); sfx.fanfare(); }
-    else if (f.res.wall) { text = '펜스 앞 호수비!'; excite(fs, 1.1, '나이스 캐치!!'); }
-    else if (fl.plan === 'dive') { if (fl.pose !== 'dive') setPose(fl, 'dive'); text = '다이빙 캐치!!'; excite(fs, 1, '호수비!!'); }
+    if (f.res.robbed) { text = '홈런 강탈!!!'; excite(fs, 1.6, '홈런을 훔쳤다!!'); sfx.fanfare(); queueChant(fs, 'best', 1.4); }
+    else if (f.res.wall) { text = '펜스 앞 호수비!'; excite(fs, 1.1, '나이스 캐치!!'); queueChant(fs, 'best', 1); }
+    else if (fl.plan === 'dive') { if (fl.pose !== 'dive') setPose(fl, 'dive'); text = '다이빙 캐치!!'; excite(fs, 1, '호수비!!'); queueChant(fs, 'best', 1); }
     else if (fl.plan === 'jump') { text = '점프 캐치!'; excite(fs, 0.8, '나이스 캐치!'); }
     else setPose(fl, 'catch');
     recordOut(text);
@@ -1241,8 +1248,10 @@ function onFlightLanded() {
     showMsg('홈런!!', `${team.abbr}의 대포!`, { dur: 2.2, color: '#ff5d8f' });
     S.ball = null;
     advance(n, team);
+    queueChant(bs, 'hr', 1.3);
   } else {
     excite(bs, 0.6 + n * 0.25, names[k]);
+    queueChant(bs, 'hit', 0.6);
     showMsg(names[k], f.res.toWall ? '담장까지 굴러갑니다!' : '', { color: '#7ee081' });
     S.ball = { x: f.to.x, y: f.to.y };
     advance(n, team);
@@ -1633,10 +1642,17 @@ function update(dt) {
   sfx.setCrowd(Math.max(S.ex.L, S.ex.R) / 1.6);
   // 간헐적인 응원 구호 "OO 화이팅!"
   if (S.screen === 'play' && !S.brawl && !S.var && !S.cs) {
+    if (S.chantQ) {
+      // 안타·홈런·호수비 직후 예약된 구호
+      S.chantQ.t -= dt;
+      if (S.chantQ.t <= 0) { chant(S.chantQ.side, S.chantQ.kind); S.chantQ = null; S.chantT = Math.max(S.chantT ?? 0, rand(7, 10)); }
+    }
     S.chantT = (S.chantT ?? rand(6, 10)) - dt;
     if (S.chantT <= 0) {
-      S.chantT = rand(14, 22);
-      chant(Math.random() < 0.7 ? sideOf(batKey()) : sideOf(batKey()) === 'L' ? 'R' : 'L');
+      S.chantT = rand(9, 15);
+      const bat = sideOf(batKey());
+      const side = Math.random() < 0.6 ? bat : bat === 'L' ? 'R' : 'L'; // 상대 응원석도 자주 외침
+      chant(side, Math.random() < 0.55 ? 'fight' : 'best');
     }
   }
   S.nextWave -= dt;
@@ -2148,52 +2164,86 @@ function buildTeamGrid() {
   });
 }
 
-// ===== 직접 입력 팀 색깔 =====
-const CUSTOM_MAINS = ['#24348f', '#1e88e5', '#0f8b8d', '#2f7d32', '#c62a2a', '#8b1e3f', '#e86a10', '#d9478f', '#6a3fb5', '#a8742d', '#56606e', '#1a1a1a'];
-const CUSTOM_ACCENTS = ['#ffd23f', '#ffffff', '#ff9f1c', '#ff6b6b', '#7cfc8a', '#3de0ff', '#e0e0ff', '#1a1a1a'];
-let customColor = (() => {
+// ===== 직접 입력 팀 색깔 (KBO 10개 구단 색 위주) =====
+const CUSTOM_MAINS = [
+  ['#d2232a', 'KIA 레드'], ['#1e376f', 'KIA 네이비'], ['#0f4f9e', '삼성 블루'], ['#be0737', 'LG 레드'], ['#1d1d1b', 'LG 블랙'],
+  ['#131230', '두산 네이비'], ['#ed1c24', '두산 레드'], ['#ec090a', 'KT 레드'], ['#231f20', 'KT 블랙'], ['#ce0e2d', 'SSG 레드'],
+  ['#002857', '롯데 네이비'], ['#dd0230', '롯데 레드'], ['#f37321', '한화 오렌지'], ['#1e467d', 'NC 블루'], ['#061d3e', 'NC 네이비'],
+  ['#820024', '키움 버건디'], ['#706f6f', 'LG 그레이'], ['#444444', 'KT 그레이'], ['#2f7d32', '초록'], ['#6a3fb5', '보라'],
+];
+const CUSTOM_ACCENTS = [
+  ['#ffffff', '화이트'], ['#c79f7b', 'NC 골드'], ['#cacaca', '키움 그레이'], ['#c1c1c1', '삼성 그레이'], ['#f18000', 'SK 오렌지'],
+  ['#f37321', '한화 오렌지'], ['#ed1c24', '두산 레드'], ['#d2232a', 'KIA 레드'], ['#dd0230', '롯데 레드'], ['#e30021', 'SK 레드'],
+  ['#0f4f9e', '삼성 블루'], ['#1e467d', 'NC 블루'], ['#1e376f', 'KIA 네이비'], ['#131230', '두산 네이비'], ['#820024', '키움 버건디'],
+  ['#706f6f', 'LG 그레이'], ['#000000', '블랙'], ['#ffd23f', '노랑'], ['#3de0ff', '하늘'], ['#7cfc8a', '연두'],
+];
+// 우리 팀(my) / 상대 팀(opp) 입력칸과 색 고르기
+const CC = {
+  my: { input: 'custom-name', box: 'custom-colors', main: 'cc-main', accent: 'cc-accent', pv: 'cc-preview', store: 'pb_custom_color', ph: '우리 팀' },
+  opp: { input: 'opp-name', box: 'opp-colors', main: 'opp-main', accent: 'opp-accent', pv: 'opp-preview', store: 'pb_opp_color', ph: '상대 팀' },
+};
+const ccColor = {};
+for (const side of ['my', 'opp']) {
+  ccColor[side] = null; // 아직 안 고르면 기본 팀 색
   try {
-    const v = JSON.parse(localStorage.getItem('pb_custom_color') || 'null');
-    if (v && CUSTOM_MAINS.includes(v.main) && CUSTOM_ACCENTS.includes(v.accent)) return v;
+    const v = JSON.parse(localStorage.getItem(CC[side].store) || 'null');
+    if (v && CUSTOM_MAINS.some(([c]) => c === v.main) && CUSTOM_ACCENTS.some(([c]) => c === v.accent)) ccColor[side] = v;
   } catch (e) { /* 무시 */ }
-  return null; // 아직 안 고르면 선택된 팀 색을 그대로 씀
-})();
-function customName() { return $('custom-name').value.trim().replace(/\s+/g, ' '); }
-function effectiveCustomColor() { return customColor || { main: TEAMS[selected].main, accent: TEAMS[selected].accent }; }
+}
+const typedName = (side) => $(CC[side].input).value.trim().replace(/\s+/g, ' ');
+function customName() { return typedName('my'); }
+// 배경 장식용 기본 상대 팀 (우리 팀과 메인 색이 겹치지 않게)
+function decorOpp(myMain) {
+  const a = TEAMS[(selected + 1) % TEAMS.length];
+  return a.main === myMain ? TEAMS[(selected + 2) % TEAMS.length] : a;
+}
+function effectiveColor(side) {
+  if (ccColor[side]) return ccColor[side];
+  const t = side === 'my' ? TEAMS[selected] : decorOpp(effectiveColor('my').main);
+  return { main: t.main, accent: t.accent };
+}
+function effectiveCustomColor() { return effectiveColor('my'); }
 function buildCustomColors() {
-  const name = customName();
-  $('custom-colors').classList.toggle('hidden', !name);
-  const cur = effectiveCustomColor();
-  const fill = (boxId, list, key) => {
-    const box = $(boxId);
-    box.innerHTML = '';
-    list.forEach((c) => {
-      const b = document.createElement('button');
-      b.className = 'swatch' + (cur[key] === c ? ' on' : '');
-      b.style.setProperty('--c', c);
-      b.title = c;
-      b.onclick = () => {
-        customColor = { ...effectiveCustomColor(), [key]: c };
-        try { localStorage.setItem('pb_custom_color', JSON.stringify(customColor)); } catch (e) { /* 무시 */ }
-        buildCustomColors(); setDecor();
-      };
-      box.appendChild(b);
-    });
-  };
-  fill('cc-main', CUSTOM_MAINS, 'main');
-  fill('cc-accent', CUSTOM_ACCENTS, 'accent');
-  const pv = $('cc-preview');
-  pv.textContent = name || '우리 팀';
-  pv.style.setProperty('--main', cur.main);
-  pv.style.setProperty('--accent', cur.accent);
+  for (const side of ['my', 'opp']) {
+    const c = CC[side], name = typedName(side);
+    $(c.box).classList.toggle('hidden', !name);
+    const cur = effectiveColor(side);
+    const fill = (boxId, list, key) => {
+      const box = $(boxId);
+      box.innerHTML = '';
+      list.forEach(([col, label]) => {
+        const b = document.createElement('button');
+        b.className = 'swatch' + (cur[key] === col ? ' on' : '');
+        b.style.setProperty('--c', col);
+        b.title = label;
+        b.onclick = () => {
+          ccColor[side] = { ...effectiveColor(side), [key]: col };
+          try { localStorage.setItem(c.store, JSON.stringify(ccColor[side])); } catch (e) { /* 무시 */ }
+          buildCustomColors(); setDecor();
+        };
+        box.appendChild(b);
+      });
+    };
+    fill(c.main, CUSTOM_MAINS, 'main');
+    fill(c.accent, CUSTOM_ACCENTS, 'accent');
+    const pv = $(c.pv);
+    pv.textContent = name || c.ph;
+    pv.style.setProperty('--main', cur.main);
+    pv.style.setProperty('--accent', cur.accent);
+  }
 }
 
 function myTeamFromUI() {
   const base = TEAMS[selected];
-  const custom = customName();
+  const custom = typedName('my');
   if (!custom) return { ...base };
-  const abbr = short2(custom);
-  return { ...base, ...effectiveCustomColor(), name: custom, abbr };
+  return { ...base, ...effectiveColor('my'), name: custom, abbr: short2(custom) };
+}
+// 상대 팀 이름을 적었으면 그 이름·색, 비워 두면 다른 팀 중 랜덤 (random=false면 장식용 고정 팀)
+function oppTeamFromUI(my, random) {
+  const custom = typedName('opp');
+  if (custom) return { ...effectiveColor('opp'), name: custom, abbr: short2(custom) };
+  return random ? chooseOpponent(my) : { ...decorOpp(my.main) };
 }
 
 function chooseOpponent(my) {
@@ -2204,8 +2254,7 @@ function chooseOpponent(my) {
 
 function setDecor() {
   S.my = myTeamFromUI();
-  S.opp = TEAMS[(selected + 1) % TEAMS.length];
-  if (S.opp.main === S.my.main) S.opp = TEAMS[(selected + 2) % TEAMS.length];
+  S.opp = oppTeamFromUI(S.my, false);
   renderBackground(); genFans();
 }
 
@@ -2232,7 +2281,7 @@ async function loadRecords() {
 function beginMatch(keepTeam) {
   sfx.init();
   if (!keepTeam) S.my = myTeamFromUI();
-  S.opp = chooseOpponent(S.my);
+  S.opp = oppTeamFromUI(S.my, true);
   S.roster = { my: makeRoster(myLineup), opp: makeRoster(randomLineup()) };
   $('intro-lu-away').innerHTML = lineupText(S.roster.opp); $('intro-lu-home').innerHTML = lineupText(S.roster.my);
   renderBackground(); genFans();
@@ -2242,8 +2291,10 @@ function beginMatch(keepTeam) {
   S.screen = 'intro';
   S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 };
   excite('L', 1, `${S.opp.abbr} 파이팅!`);
-  for (const t of [S.my, S.opp]) sfx.loadChant(chantKey(t) || 'generic');
-  setTimeout(() => chant('R'), 700); // 경기 시작 전 홈 응원석 구호
+  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t));
+  S.chantQ = null;
+  setTimeout(() => chant('R', 'fight'), 700); // 경기 시작 전 홈 응원석 구호
+  setTimeout(() => chant('L', 'best'), 3200); // 이어서 원정 응원석도
   S.chantT = rand(9, 13);
   sfx.charge();
   setTimeout(() => { $('intro').classList.add('hidden'); startGame(); }, 4200);
@@ -2322,7 +2373,7 @@ function frame(now) {
 S.screen = 'attract';
 buildTeamGrid();
 buildCustomColors();
-$('custom-name').addEventListener('input', () => { buildCustomColors(); setDecor(); });
+for (const id of ['custom-name', 'opp-name']) $(id).addEventListener('input', () => { buildCustomColors(); setDecor(); });
 makeFielders();
 setDecor();
 updateControls();
