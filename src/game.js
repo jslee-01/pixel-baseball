@@ -568,6 +568,17 @@ function fireworks(x, y) {
 // ================= 선수 그리기 =================
 function smallPlayer(x, y, team, o = {}) {
   x = Math.round(x); y = Math.round(y);
+  if (o.lead) {
+    // 리드: 무릎 굽히고 다리 벌린 채 양팔 벌려 옆걸음 (가끔 한 발짝씩 들썩)
+    const sh = Math.sin(S.time * 5 + x) > 0.7 ? 1 : 0;
+    R(x - 4, y - 1, 2, 1, '#151515'); R(x + 3, y - 1, 2, 1, '#151515');
+    R(x - 3, y - 3 - sh, 2, 2, '#eeeeee'); R(x + 2, y - 3, 2, 2, '#eeeeee');
+    R(x - 2, y - 6, 5, 3, team.main);
+    R(x - 4, y - 5, 2, 1, team.main); R(x + 3, y - 5, 2, 1, team.main); R(x - 5, y - 5, 1, 1, SKIN); R(x + 5, y - 5, 1, 1, SKIN);
+    R(x - 1, y - 9, 3, 3, SKIN);
+    R(x - 1, y - 10, 3, 2, team.main); R(x - 2, y - 9, 1, 1, team.accent);
+    return;
+  }
   const run = o.running ? Math.sin(S.time * 20) > 0 : false;
   R(x - 2, y - 1, 2, 1, '#151515'); R(x + 1, y - 1, 2, 1, '#151515');
   if (run) { R(x - 3, y - 3, 2, 2, '#eeeeee'); R(x + 2, y - 3, 2, 2, '#eeeeee'); }
@@ -1486,6 +1497,7 @@ function beginSteal(c) {
 // 도루 승부 (포수 송구 또는 투수 견제 공통): 결과를 먼저 정하고 주자 속도를 맞춰 화면과 판정이 일치하게.
 // 아슬아슬하면(|m| < CLOSE) VAR 판독, 아웃이면 VAR 뒤에도 태그·심판 아웃 콜 클로즈업.
 function stealPlay({ r, to, from, delay, armBase, pSafe, by, next, wasStrikeout = false }) {
+  r.pos = Math.min(to - 0.05, r.pos + (r.lead || 0)); r.lead = 0; r.returning = false;
   r.frozen = false;
   r.stealing = true;
   r.target = to;
@@ -1550,6 +1562,82 @@ function stealOr(next, wasStrikeout = false) {
     r, to: st.to, from: catcher, delay: 0.22, armBase: 175 * arm, by: 'C', next, wasStrikeout,
     pSafe: clamp(0.66 + (spd - 1) * 1.3 - (arm - 1) * 1.0, 0.2, 0.9),
   });
+}
+// 주자 리드: 투구 전후로 베이스에서 몇 걸음 나와 있음. 도루하려는 주자는 더 크게(투수가 눈치챌 수 있음)
+function stealIntent() { return userBatting() ? !!S.stealReq : !!S.cpuStealPlan; }
+function updateLeads(dt) {
+  const leadPhase = S.screen === 'play' && ['between', 'aim', 'windup', 'pitch'].includes(S.phase) && !S.brawl;
+  for (const r of S.runners) {
+    if (r.returning) { r.lead = Math.max(0, (r.lead || 0) - dt * r.retRate); continue; }
+    if (r.pos < r.target || r.stealing) {
+      // 달리기 시작하면 리드한 만큼 앞에서 출발
+      if (r.lead) { r.pos = Math.min(r.target, r.pos + r.lead); r.lead = 0; }
+      continue;
+    }
+    const goal = !leadPhase ? 0 : r.base === 1 ? (stealIntent() ? 0.15 : 0.09) : r.base === 2 ? 0.08 : 0;
+    const cur = r.lead || 0;
+    r.lead = goal > cur ? Math.min(goal, cur + dt * 0.09) : Math.max(goal, cur - dt * 0.3);
+  }
+}
+// 투구 직전 가끔 1루 견제구: 주자는 헤드퍼스트로 귀루, 대부분 세이프. 도루하려고 크게 나와 있으면 잡힐 수도. 애매하면 VAR
+function tryThrowOver() {
+  const r = S.runners.find((x) => x.base === 1 && x.pos === 1 && x.target === 1);
+  if (!r || S.outs >= 3 || (r.lead || 0) < 0.05) return false;
+  const key = `${S.inning}${S.half}${S.order[batKey()]}`;
+  if (S.toKey !== key) { S.toKey = key; S.toCount = 0; }
+  if (S.toCount >= 2) return false; // 한 타석에 두 번까지
+  const intent = stealIntent();
+  if (Math.random() >= (intent ? 0.3 : 0.14)) return false;
+  S.toCount++;
+  const P = byRole('P'), F = byRole('1B');
+  P.hasBall = true; P.target = null;
+  F.target = { x: B1.x + 2, y: B1.y + 2 }; F.speed = 90; // 1루수가 베이스로 붙음
+  const spd = r.spd || 1;
+  const out = Math.random() < (intent ? 0.25 : 0.05) * (spd > 1.12 ? 0.7 : 1);
+  const close = Math.random() < 0.35;
+  const m = (out ? 1 : -1) * (close ? rand(0.02, 0.07) : rand(0.1, 0.25));
+  const delay = 0.3;
+  const throwDur = clamp(dist(P, F.target) / (230 * (S.defense?.[fieldKey()]?.P || 1)), 0.25, 0.5);
+  r.returning = true;
+  r.retRate = (r.lead || 0.1) / Math.max(0.1, delay + throwDur + m);
+  S.bump = { x: B1.x + 8, y: B1.y - 7, call: null, t: 0 };
+  showMsg('견제구!', '1루 주자를 묶어 둡니다', { big: false, color: '#ffd23f', dur: 0.9 });
+  excite(sideOf(batKey()), 0.3, '돌아와!!');
+  setPhase('post');
+  const bs = sideOf(batKey()), fs = sideOf(batKey() === 'my' ? 'opp' : 'my');
+  runPost([
+    { type: 'wait', dur: delay },
+    { type: 'throw', from: P, to: F, dur: throwDur },
+    { type: 'call', fn: () => {
+      F.target = null;
+      setPose(F, 'tag', { dir: -1, hasBall: true });
+      sfx.mitt();
+      r.lead = 0; r.returning = false; r.frozen = true;
+      pushSteps(...judgeSteps('1루 견제', out, m,
+        () => {
+          S.bump.call = 'out'; S.bump.t = 0;
+          S.stealReq = false; S.cpuStealPlan = false;
+          excite(fs, 1, '견제 성공!!');
+          queueChant(fs, 'best', 2.2);
+          S.cs = { t: 0, dur: 1.9, base: 1, team: batTeam(), by: 'P', var: close };
+          sfx.out();
+          pushSteps({ type: 'wait', dur: 1.9 }, { type: 'call', fn: () => {
+            S.cs = null;
+            S.runners = S.runners.filter((x) => x !== r);
+            recordOutKeepBatter(close ? 'VAR 판독: 견제 아웃!' : '견제 아웃!');
+            pushSteps({ type: 'wait', dur: 1.0 }, { type: 'call', fn: () => { S.bump = null; S.outs >= 3 ? afterPlay() : setPhase('between', 0.8); } });
+          } });
+        },
+        () => {
+          r.frozen = false;
+          S.bump.call = 'safe'; S.bump.t = 0;
+          showMsg(close ? 'VAR 판독: 세이프!' : '세이프!', '1루 귀루', { big: false, color: '#7ee081', dur: 0.9 });
+          pushSteps({ type: 'wait', dur: 0.8 }, { type: 'call', fn: () => { S.bump = null; F.pose = null; setPhase('between', 0.7); } });
+        }));
+    } },
+  ]);
+  updateControls();
+  return true;
 }
 // 투구 직전: 도루하려는 주자를 투수가 눈치채고 다음 베이스로 견제 송구 (양 팀 공통)
 const PICKOFF_RATE = 0.15;
@@ -1722,6 +1810,7 @@ function update(dt) {
   S.time += dt;
   S.pt += dt;
 
+  updateLeads(dt);
   // 관중 흥분도 & 파도타기
   for (const s of ['L', 'R']) {
     const base = S.screen === 'play' && sideOf(batKey()) === s ? 0.3 : 0.12;
@@ -1821,6 +1910,7 @@ function update(dt) {
           const c = stealCandidate();
           S.cpuStealPlan = !!c && S.outs < 2 && Math.random() < ((c.runner.spd || 1) > 1.12 ? 0.35 : 0.1);
         }
+        if (tryThrowOver()) break; // 1루 견제구 (가끔)
         if (tryPickoff()) break; // 투수 견제
         if (userBatting()) cpuPitch(); else setPhase('aim');
       }
@@ -2084,11 +2174,14 @@ function renderWide() {
   else {
   for (const f of S.fielders) if (!(f.role === 'P' && pitcherIdle())) actors.push({ y: f.y, draw: () => drawFielder(f, fieldT) });
   for (const r of S.runners) {
-    const seg = Math.min(3, Math.floor(r.pos)), fr = r.pos - seg;
+    const vp = r.pos + (r.lead || 0);
+    const seg = Math.min(3, Math.floor(vp)), fr = vp - seg;
     const a = BASES[seg], b = BASES[seg + 1];
     const x = lerp(a.x, b.x, fr) + 3, y = lerp(a.y, b.y, fr) + 1;
     const slide = r.stealing && r.target - r.pos < 0.3;
-    if (slide) actors.push({ y, draw: () => drawSlider(x, y, batT, Math.sign(b.x - a.x) || -1) });
+    if (r.returning) actors.push({ y, draw: () => drawSlider(x, y, batT, Math.sign(a.x - b.x) || 1) }); // 견제에 헤드퍼스트 귀루
+    else if (slide) actors.push({ y, draw: () => drawSlider(x, y, batT, Math.sign(b.x - a.x) || -1) });
+    else if ((r.lead || 0) > 0.025 && r.pos >= r.target) actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, lead: true }) });
     else actors.push({ y, draw: () => smallPlayer(x, y, batT, { helmet: true, running: r.pos < r.target }) });
   }
   if (S.batterRunner) {
