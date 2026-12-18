@@ -70,7 +70,7 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
 .lu-row { display: flex; align-items: center; gap: .6vmin; font-size: clamp(10px, 1.75vmin, 14px); }
 .lu-num { width: 2.6em; color: #ffd23f; text-align: right; flex: none; }
 .lu-pos {
-  font: inherit; flex: none; width: 5.6em; padding: .12em .2em; border: 2px solid #000;
+  font: inherit; flex: none; width: 6.6em; padding: .12em .2em; border: 2px solid #000;
   background: #f4f1de; color: #111;
 }
 .lu-trait {
@@ -78,6 +78,7 @@ h2 { margin: .4em 0 .2em; font-size: clamp(12px, 2.2vmin, 18px); color: #9ad1ff;
   background: #2a2d4a; color: #a5a9c9; box-shadow: 2px 2px 0 #000;
 }
 .lu-trait.on { background: var(--tc); color: #111; }
+.lu-trait:disabled { opacity: .3; cursor: not-allowed; box-shadow: none; }
 .lu-help { margin: 0; font-size: clamp(9px, 1.45vmin, 12px); color: #a5a9c9; width: min(96%, 820px); }
 
 /* 매치업 소개: 양 팀 라인업 */

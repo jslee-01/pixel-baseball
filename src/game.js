@@ -205,27 +205,47 @@ function renderBackground() {
 }
 
 // ================= 벤치 클리어링 =================
-const DUG = { x: 98, y: 166, w: 30, h: 12 }; // 3루 쪽(왼쪽) 덕아웃, 1루 쪽은 좌우 반전
+// 덕아웃: 관중석 맨 앞(그라운드 쪽) 아래를 파고 들어간 형태. 관중석 좌표(t: 관중석 가장자리 방향, d: 안쪽 깊이)로 배치
+const DUG_T0 = 48, DUG_T1 = 100, DUG_D = 21;
 const dugTeam = (side) => (side === 'R' ? S.my : S.opp);
+const dugP = (side, t, d) => { const p = mirror(standPoint(t, d), side); return { x: Math.round(p.x), y: Math.round(p.y) }; };
+const dugQuad = (side, t0, t1, d0, d1) => [dugP(side, t0, d0), dugP(side, t1, d0), dugP(side, t1, d1), dugP(side, t0, d1)].map((p) => [p.x, p.y]);
+const dugSeat = (side, i) => dugP(side, DUG_T0 + 8 + i * 7, 12);
 function drawDugoutBg(side) {
   const team = dugTeam(side);
-  const x = side === 'L' ? DUG.x : W - DUG.x - DUG.w, y = DUG.y;
-  R(x - 1, y + DUG.h, DUG.w + 2, 3, '#c08a55'); // 앞 흙
-  R(x, y, DUG.w, DUG.h, '#141629'); // 안쪽 그늘
-  R(x, y + 7, DUG.w, 2, '#5a4a3a'); // 벤치
-  R(x - 2, y - 3, DUG.w + 4, 3, team.main); R(x - 2, y - 1, DUG.w + 4, 1, team.accent); // 지붕
-  R(x, y + DUG.h - 1, DUG.w, 1, '#9a9a9a'); // 난간
+  poly(dugQuad(side, DUG_T0, DUG_T1, -1, DUG_D), '#262a46'); // 안쪽
+  poly(dugQuad(side, DUG_T0, DUG_T1, -1, 6), '#6d7290'); // 콘크리트 바닥
+  poly(dugQuad(side, DUG_T0 + 1, DUG_T1 - 1, 15, DUG_D), '#1a1c30'); // 뒷벽 그늘
+  poly(dugQuad(side, DUG_T0 + 2, DUG_T1 - 2, 12, 15), '#c98a4b'); // 나무 벤치
+  for (let t = DUG_T0 + 6; t < DUG_T1 - 2; t += 9) { const p = dugP(side, t, 14); R(p.x, p.y, 1, 2, '#7a5530'); } // 벤치 다리
+  // 지붕 = 바로 위 관중석 앞쪽 벽, 팀 색 광고판
+  poly(dugQuad(side, DUG_T0 - 3, DUG_T1 + 3, DUG_D, DUG_D + 4), '#2a2d44');
+  poly(dugQuad(side, DUG_T0 - 2, DUG_T1 + 2, DUG_D + 0.5, DUG_D + 3), team.main);
+  const m1 = dugP(side, DUG_T0 - 2, DUG_D + 2), m2 = dugP(side, DUG_T1 + 2, DUG_D + 2);
+  line(m1.x, m1.y, m2.x, m2.y, team.accent, 1);
+  // 양쪽 옆벽
+  for (const t of [DUG_T0, DUG_T1]) { const p = dugP(side, t, -1), q = dugP(side, t, DUG_D); line(p.x, p.y, q.x, q.y, '#3a3e66', 2); }
+  // 그라운드 쪽 초록 난간 (사진처럼)
+  const r1 = dugP(side, DUG_T0, 0), r2 = dugP(side, DUG_T1, 0);
+  line(r1.x, r1.y - 4, r2.x, r2.y - 4, '#3bd16f', 1);
+  line(r1.x, r1.y - 1, r2.x, r2.y - 1, '#2a9d55', 1);
+  for (let t = DUG_T0; t <= DUG_T1; t += 8) { const p = dugP(side, t, 0); R(p.x, p.y - 4, 1, 4, '#3bd16f'); }
+  // 계단 입구(그라운드로 나가는 길)
+  const st = dugP(side, DUG_T1 - 4, -1);
+  R(st.x - 2, st.y - 1, 4, 1, '#8a8fa8'); R(st.x - 1, st.y - 3, 4, 1, '#8a8fa8');
 }
-// 덕아웃에 앉아 있는 선수들 (평소)
+// 덕아웃 벤치에 앉아 있는 선수들 (평소)
 function drawDugoutPlayers() {
   for (const side of ['L', 'R']) {
     const team = dugTeam(side);
-    const x0 = side === 'L' ? DUG.x : W - DUG.x - DUG.w;
     for (let i = 0; i < 6; i++) {
-      const x = x0 + 3 + i * 5, bob = Math.sin(S.time * 6 + i * 2) > 0.7 + (S.ex[side] > 0.6 ? -0.8 : 0) ? 1 : 0;
-      const y = DUG.y + 7 - bob;
-      R(x - 1, y - 2, 3, 2, team.main);
-      R(x - 1, y - 5, 3, 3, SKIN); R(x - 1, y - 6, 3, 1, team.main);
+      const p = dugSeat(side, i);
+      const up = S.ex[side] > 0.6 && Math.sin(S.time * 7 + i * 1.7) > 0.2; // 흥분하면 일어나 난간에 매달림
+      const y = p.y - (up ? 3 : 0);
+      R(p.x - 2, y - 4, 5, 5, '#f2f2f2'); R(p.x - 2, y - 4, 1, 2, team.main); R(p.x + 2, y - 4, 1, 2, team.main); // 흰 유니폼 + 팀 색 소매
+      R(p.x - 1, y - 7, 3, 3, SKIN); R(p.x - 1, y - 8, 3, 1, team.main); R(p.x - 2, y - 7, 1, 1, team.main);
+      if (up) { R(p.x - 3, y - 8, 1, 4, '#f2f2f2'); R(p.x + 3, y - 8, 1, 4, '#f2f2f2'); }
+      else R(p.x - 2, y + 1, 5, 1, '#eeeeee'); // 앉은 다리
     }
   }
 }
@@ -247,8 +267,7 @@ function startBrawl() {
   });
   // 덕아웃에서 뛰쳐나오는 선수들
   for (const [side, team] of [[fieldSide, fieldT], [batSide, batT]]) {
-    const x0 = side === 'L' ? DUG.x : W - DUG.x - DUG.w;
-    for (let i = 0; i < 6; i++) add(x0 + 3 + i * 5, DUG.y + 9, team, { delay: rand(0.3, 1.4), gone: true });
+    for (let i = 0; i < 6; i++) { const p = dugSeat(side, i); add(p.x, p.y, team, { delay: rand(0.3, 1.4), gone: true }); }
   }
   // 심판들
   add(211, 236, null, { ump: true, delay: 0.9, spd: 45 });
@@ -364,6 +383,7 @@ function genFans() {
       for (let t = 1.2 * d + 3; t < 440; t += 5.5 + Math.random() * 2) {
         const p = standPoint(t, d);
         if (p.y > HH + 9 || p.x > W / 2 - 20) break;
+        if (d < DUG_D + 12 && t > DUG_T0 - 4 && t < DUG_T1 + 4) continue; // 덕아웃과 지붕 자리
         const m = mirror({ x: Math.round(p.x + rand(-1, 1)), y: Math.round(p.y) }, side);
         if (inRect(m, podium, 4)) continue;
         if (Math.random() < 0.06) continue; // 빈자리
@@ -779,7 +799,7 @@ function cpuPitch() {
 }
 
 function userContact(diff, zoneOk) {
-  const ad = Math.abs(diff) / (batterHas('con') ? 1.3 : curBatter()?.pos === 'P' && !curBatter().traits.length ? 0.9 : 1);
+  const ad = Math.abs(diff) / (batterHas('con') ? 1.3 : 1);
   const pw = batterHas('pow');
   let tier = ad < 0.04 ? 3 : ad < 0.085 ? 2 : ad < 0.14 ? 1 : 0;
   if (!zoneOk) tier = Math.max(0, tier - 1);
@@ -802,7 +822,7 @@ function cpuDecide(p) {
   S.history.push(p.type);
   if (p.hbp) return null;
   // 무사에 주자가 있으면 가끔 희생번트
-  if (S.outs === 0 && S.runners.some((r) => r.base === 1 || r.base === 2) && !batterHas('pow') && Math.random() < (curBatter()?.pos === 'P' ? 0.6 : 0.2)) {
+  if (S.outs === 0 && S.runners.some((r) => r.base === 1 || r.base === 2) && !batterHas('pow') && Math.random() < 0.2) {
     S.bunt = true;
     return { contactAt: p.dur, res: buntResult(p), cpu: true, animated: true, done: false, bunt: true };
   }
@@ -810,7 +830,6 @@ function cpuDecide(p) {
   let contactP = p.inZone ? 0.86 - 0.3 * Math.min(d, 1) : 0.36;
   if (guess) contactP += 0.08; else if (p.type !== 'fast') contactP -= 0.06;
   if (batterHas('con')) contactP += 0.1;
-  else if (curBatter()?.pos === 'P' && !curBatter().traits.length) contactP -= 0.12;
   const pw = batterHas('pow');
   let res;
   if (Math.random() > contactP) res = { kind: 'miss' };
@@ -879,8 +898,8 @@ function shortOf(f, to, by) {
 }
 
 // ================= 라인업 (1~9번 타자: 포지션 + 특징) =================
-const POS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF'];
-const POS_NAME = { P: '투수', C: '포수', '1B': '1루수', '2B': '2루수', SS: '유격수', '3B': '3루수', LF: '좌익수', CF: '중견수', RF: '우익수' };
+const POS = ['DH', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']; // 투수는 타석에 서지 않음 (지명타자 DH)
+const POS_NAME = { DH: '지명타자', P: '투수', C: '포수', '1B': '1루수', '2B': '2루수', SS: '유격수', '3B': '3루수', LF: '좌익수', CF: '중견수', RF: '우익수' };
 const TRAITS = { spd: '발 빠름', def: '수비 좋음', pow: '홈런 타자', con: '교타자' };
 const TRAIT_SHORT = { spd: '빠름', def: '수비', pow: '홈런', con: '교타' };
 const TRAIT_COLOR = { spd: '#ffd23f', def: '#7ee081', pow: '#ff8c8c', con: '#9ad1ff' };
@@ -889,23 +908,23 @@ const DEFAULT_LINEUP = [
   { pos: 'CF', traits: ['spd'] },
   { pos: '2B', traits: ['con', 'def'] },
   { pos: 'RF', traits: ['spd', 'pow'] },
-  { pos: '1B', traits: ['pow'] },
-  { pos: '3B', traits: ['pow', 'con'] },
-  { pos: 'LF', traits: ['con'] },
+  { pos: 'DH', traits: ['pow'] },
+  { pos: '1B', traits: ['pow', 'con'] },
+  { pos: '3B', traits: ['con'] },
+  { pos: 'LF', traits: ['spd'] },
   { pos: 'C', traits: ['def'] },
   { pos: 'SS', traits: ['def', 'spd'] },
-  { pos: 'P', traits: [] },
 ];
 // 타순에 어울리는 특징을 확률적으로 골라 무작위 라인업 생성 (상대 팀, 랜덤 버튼)
 function randomLineup() {
   const pos = [...POS].sort(() => Math.random() - 0.5);
-  // 투수는 보통 9번
-  const pi = pos.indexOf('P'); if (Math.random() < 0.8) { [pos[pi], pos[8]] = [pos[8], pos[pi]]; }
   const favor = (i) => (i < 2 ? ['spd', 'spd', 'con', 'con', 'def'] : i < 6 ? ['pow', 'pow', 'con', 'spd', 'def'] : ['def', 'def', 'spd', 'con', 'pow']);
   return pos.map((p, i) => {
-    const n = p === 'P' ? (Math.random() < 0.7 ? 0 : 1) : Math.random() < 0.2 ? 0 : Math.random() < 0.65 ? 1 : 2;
+    const n = Math.random() < 0.2 ? 0 : Math.random() < 0.65 ? 1 : 2;
     const traits = [];
-    while (traits.length < n) { const t = pick(favor(i)); if (!traits.includes(t)) traits.push(t); }
+    // 지명타자는 수비를 안 하니 공격 특징만
+    const pool = p === 'DH' ? ['pow', 'pow', 'con', 'spd'] : favor(i);
+    while (traits.length < n) { const t = pick(pool); if (!traits.includes(t)) traits.push(t); }
     return { pos: p, traits };
   });
 }
@@ -913,7 +932,7 @@ function loadLineup() {
   try {
     const v = JSON.parse(localStorage.getItem('pb_lineup') || 'null');
     if (Array.isArray(v) && v.length === 9 && new Set(v.map((x) => x.pos)).size === 9 && v.every((x) => POS.includes(x.pos) && Array.isArray(x.traits))) {
-      return v.map((x) => ({ pos: x.pos, traits: x.traits.filter((t) => TRAITS[t]).slice(0, MAX_TRAITS) }));
+      return v.map((x) => ({ pos: x.pos, traits: x.traits.filter((t) => TRAITS[t] && !(x.pos === 'DH' && t === 'def')).slice(0, MAX_TRAITS) }));
     }
   } catch (e) { /* 저장된 값이 깨졌으면 기본값 */ }
   return DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] }));
@@ -926,12 +945,13 @@ function makeRoster(lineup) {
     const has = (t) => x.traits.includes(t);
     return {
       num: i + 1, pos: x.pos, traits: [...x.traits],
-      spd: has('spd') ? rand(1.18, 1.3) : x.pos === 'P' ? rand(0.8, 0.9) : rand(0.9, 1.06),
+      spd: has('spd') ? rand(1.18, 1.3) : rand(0.9, 1.06),
       def: has('def') ? rand(1.18, 1.3) : rand(0.9, 1.05),
     };
   });
 }
-const rosterDefense = (roster) => Object.fromEntries(roster.map((p) => [p.pos, p.def]));
+// 투수(P)는 타순에 없으니 수비력은 따로 정함, 지명타자는 수비 안 함
+const rosterDefense = (roster) => ({ P: rand(0.92, 1.08), ...Object.fromEntries(roster.filter((p) => p.pos !== 'DH').map((p) => [p.pos, p.def])) });
 const curBatter = () => (S.order ? S.roster?.[batKey()]?.[S.order[batKey()]] : null);
 const batterHas = (t) => !!curBatter()?.traits.includes(t);
 function batterLabel(b, long = false) {
@@ -1490,7 +1510,7 @@ function resolveCount(kind) {
   const userB = userBatting();
   const fs = sideOf(S.half === 'top' ? 'my' : 'opp');
   S.bunt = false;
-  const stealDone = () => { const st = S.steal; if (st) { st.runner.target = Math.max(st.runner.target, st.to); st.runner.rate = null; st.runner.frozen = false; S.steal = null; } };
+  const stealDone = () => { const st = S.steal; if (st) { st.runner.target = Math.max(st.runner.target, st.to); st.runner.rate = null; st.runner.frozen = false; S.steal = null; } for (const r of S.runners) { r.frozen = false; r.rate = null; } };
   if (kind === 'hbp') {
     stealDone();
     sfx.mitt(); sfx.out();
@@ -2057,6 +2077,7 @@ function buildLineupUI() {
       const other = myLineup.find((x, j) => j !== i && x.pos === sel.value);
       if (other) other.pos = p.pos;
       p.pos = sel.value;
+      for (const x of myLineup) if (x.pos === 'DH') x.traits = x.traits.filter((t) => t !== 'def');
       saveLineup(myLineup); buildLineupUI();
     };
     row.append(num, sel);
@@ -2064,6 +2085,7 @@ function buildLineupUI() {
       const b = document.createElement('button');
       const on = p.traits.includes(k);
       b.className = 'lu-trait' + (on ? ' on' : '');
+      if (k === 'def' && p.pos === 'DH') { b.disabled = true; b.title = '지명타자는 수비를 하지 않아요'; }
       b.style.setProperty('--tc', TRAIT_COLOR[k]);
       b.textContent = name;
       b.onclick = () => {
