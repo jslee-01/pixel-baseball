@@ -38,9 +38,11 @@
         <div class="row">
           <button id="start-btn" class="btn big">경기 시작</button>
           <button id="tour-btn" class="btn big tour">🏆 토너먼트 (10팀)</button>
+          <button id="duo-btn" class="btn big duo">👥 2인 대전</button>
         </div>
         <div id="records">
           <h2>내 경기 기록</h2>
+          <p id="career" class="career"></p>
           <ol id="record-list"><li class="muted">불러오는 중…</li></ol>
           <div id="code-box">
             <span>내 기록 코드 <b id="my-code"></b> <button id="code-copy" class="btn ghost small">복사</button></span>
@@ -117,6 +119,7 @@
       <section id="end" class="overlay hidden">
         <h1 id="end-title"></h1>
         <p id="end-score" class="score"></p>
+        <div id="end-mvp" class="mvp hidden"></div>
         <p id="end-save" class="muted"></p>
         <div class="row">
           <button id="tour-next-btn" class="btn hidden">🏆 대진표 보기</button>
@@ -134,6 +137,7 @@
         <button class="btn pitch" data-type="change">3 체인지업</button>
         <button class="btn pitch" data-type="slider">4 슬라이더</button>
         <button class="btn pitch" data-type="fork">5 포크볼</button>
+        <button id="pchange-btn" class="btn opt hidden"><span class="lg">P 투수 교체</span><span class="sm">P 교체</span></button>
       </div>
       <div id="bat-pick" class="hidden">
         <button id="bunt-btn" class="btn opt">B 번트</button>

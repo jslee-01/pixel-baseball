@@ -74,6 +74,8 @@ const S = {
 };
 
 const userBatting = () => S.half === 'bottom';
+const humanBats = () => userBatting() || !!S.twoP;
+const humanPitches = () => !userBatting() || !!S.twoP;
 const batKey = () => (S.half === 'top' ? 'opp' : 'my');
 const batTeam = () => (S.half === 'top' ? S.opp : S.my);
 const fieldTeam = () => (S.half === 'top' ? S.my : S.opp);
@@ -806,6 +808,227 @@ function makeFielders() {
   S.fielders = Object.entries(FPOS).map(([role, p]) => ({ role, home: { ...p }, x: p.x, y: p.y, target: null, speed: 40 }));
 }
 
+// ================= 투수: 특성·체력·교체 =================
+// 팀마다 선발 1명 + 불펜 2명. 특성은 강속구(직구 +5km) / 변화구 장인(커브·슬라이더·포크 꺾임 ↑) / 없음
+const PTRAITS = { fire: '강속구', brk: '변화구 장인' };
+const PTRAIT_SHORT = { fire: '강속구', brk: '변화구' };
+function rollPTrait() { const r = Math.random(); return r < 0.4 ? 'fire' : r < 0.75 ? 'brk' : null; }
+function makeStaff() {
+  const mk = (role, a, b) => ({ role, trait: rollPTrait(), stam: Math.round(rand(a, b)), n: 0, k: 0, outs: 0, ra: 0 });
+  return [mk('선발', 55, 70), mk('불펜1', 28, 38), mk('불펜2', 28, 38)];
+}
+function curPitcher(k) {
+  if (!S.staff || !S.pIdx) return null;
+  const key = k || fieldKey();
+  return S.staff[key]?.[S.pIdx[key]] || null;
+}
+// 0 = 쌩쌩, 1 = 완전히 지침 (투구 수가 체력의 60%를 넘으면 지치기 시작)
+function fatigue(pc) { return pc ? clamp((pc.n - 0.6 * pc.stam) / (0.5 * pc.stam), 0, 1) : 0; }
+function autoPitchChange() {
+  const k = fieldKey(), pc = curPitcher();
+  if (!pc) return false;
+  const left = S.pIdx[k] < S.staff[k].length - 1;
+  if (humanPitches()) {
+    if (left && fatigue(pc) >= 0.6 && !pc.warned) { pc.warned = true; showMsg('투수가 지쳤어요!', 'P 투수 교체 버튼으로 바꿀 수 있어요', { big: false, color: '#ffd23f', dur: 1.8 }); }
+    return false;
+  }
+  // 컴퓨터 팀은 타석이 바뀔 때 많이 지쳐 있으면 교체
+  if (left && S.balls === 0 && S.strikes === 0 && fatigue(pc) >= 0.7) { startPitchChange(); return true; }
+  return false;
+}
+function requestPitchChange() {
+  if (!(S.screen === 'play' && humanPitches()) || !S.staff) return;
+  if (!['between', 'aim'].includes(S.phase)) return;
+  const k = fieldKey();
+  if (S.pIdx[k] >= S.staff[k].length - 1) { showMsg('남은 불펜 투수가 없어요', '', { big: false, color: '#cfd3ff', dur: 1 }); return; }
+  startPitchChange();
+}
+// 투수 코치가 덕아웃에서 공을 들고 마운드로 → "고생했어" → 공을 새 투수에게 → 바뀐 투수는 덕아웃으로
+function startPitchChange() {
+  const k = fieldKey(), side = sideOf(k), team = fieldTeam();
+  S.fielders.forEach((f) => Object.assign(f, { target: null, pose: null, plan: null, hasBall: false, diveAt: null, diving: false, x: f.home.x, y: f.home.y }));
+  S.ball = null; S.post = null; S.var = null;
+  for (const r of S.runners) { r.rate = null; r.frozen = false; r.pos = r.target; r.base = r.target; r.lead = 0; }
+  S.cpuStealPlan = false;
+  S.closeHold = false;
+  S.pchg = { t: 0, k, side, team, D: dugP(side, DUG_T0 + 26, -3), M: { x: FPOS.P.x, y: FPOS.P.y }, said: false };
+  showMsg('투수 교체', `${team.abbr} 투수 코치가 마운드로 올라갑니다`, { big: false, color: '#ffffff', dur: 1.6 });
+  setPhase('pchange');
+}
+function updatePitchChange(dt) {
+  const c = S.pchg;
+  c.t += dt;
+  if (c.t > 1.8 && !c.said) { c.said = true; excite(c.side, 0.7, '수고했어!'); sfx.cheer(0.6); }
+  if (c.t >= 5.6) {
+    S.pIdx[c.k]++;
+    S.pchg = null;
+    const pc = curPitcher();
+    showMsg('새 투수 등판!', `${pc.role}${pc.trait ? ' · ' + PTRAITS[pc.trait] : ''}`, { color: '#7ee081', dur: 1.6 });
+    excite(c.side, 0.8, '힘내라!');
+    setPhase('between', 1.2);
+  }
+}
+function pchgPos() {
+  const c = S.pchg, t = c.t, D = c.D, M = c.M;
+  const L2 = (a, b, u) => ({ x: lerp(a.x, b.x, clamp(u, 0, 1)), y: lerp(a.y, b.y, clamp(u, 0, 1)) });
+  const MC = { x: M.x - 7, y: M.y + 2 }, MN = { x: M.x + 7, y: M.y + 1 };
+  return {
+    coach: { ...(t < 1.8 ? L2(D, MC, t / 1.8) : t < 3.4 ? MC : L2(MC, D, (t - 3.4) / 1.8)), run: t < 1.8 || (t > 3.4 && t < 5.2), ball: t < 3.0, show: t < 5.3 },
+    old: { ...(t < 3.4 ? M : L2(M, D, (t - 3.4) / 2.0)), run: t > 3.4 && t < 5.4, show: t < 5.4 },
+    neu: { ...(t < 3.2 ? L2(D, MN, (t - 1.2) / 2.0) : t < 3.6 ? MN : L2(MN, M, (t - 3.6) / 0.8)), run: (t > 1.2 && t < 3.2) || (t > 3.6 && t < 4.4), ball: t >= 3.0, show: t > 1.2 },
+  };
+}
+function pushPitchChangeActors(actors) {
+  const team = S.pchg.team, p = pchgPos();
+  const coachT = { main: '#2b2d42', accent: team.main };
+  if (p.coach.show) actors.push({ y: p.coach.y, draw: () => {
+    const { x, y } = p.coach;
+    smallPlayer(x, y, coachT, { running: p.coach.run });
+    R(Math.round(x) - 1, Math.round(y) - 11, 3, 1, team.main); // 팀 모자
+    if (p.coach.ball) R(Math.round(x) + 3, Math.round(y) - 6, 2, 2, '#ffffff');
+  } });
+  if (p.old.show) actors.push({ y: p.old.y, draw: () => smallPlayer(p.old.x, p.old.y, team, { glove: true, running: p.old.run }) });
+  if (p.neu.show) actors.push({ y: p.neu.y, draw: () => {
+    smallPlayer(p.neu.x, p.neu.y, team, { glove: true, running: p.neu.run });
+    if (p.neu.ball) R(Math.round(p.neu.x) - 4, Math.round(p.neu.y) - 6, 2, 2, '#ffffff');
+  } });
+}
+// 투수 코치 머리 위 말풍선
+function drawCoachBubble() {
+  const t = S.pchg.t;
+  if (t < 1.8 || t > 3.9) return;
+  const p = pchgPos().coach, x = Math.round(p.x), y = Math.round(p.y);
+  R(x - 22, y - 26, 44, 12, '#14141c'); R(x - 21, y - 25, 42, 10, '#ffffff');
+  R(x - 1, y - 14, 3, 2, '#ffffff'); R(x, y - 12, 1, 1, '#ffffff');
+  txt('고생했어', x, y - 25, { size: 9, font: 'Galmuri9', color: '#111111', outline: false });
+}
+// 왼쪽 상자 아래: 지금 투수 · 투구 수 · 체력 막대
+function drawPitcherHUD() {
+  const pc = curPitcher();
+  if (!pc) return;
+  const f = fatigue(pc);
+  R(3, 43, 64, 15, 'rgba(12,12,20,0.85)');
+  txt(`${pc.role}${pc.trait ? ' ' + PTRAIT_SHORT[pc.trait] : ''}`, 6, 44, { size: 8, font: 'Galmuri7', color: pc.trait === 'fire' ? '#ff9f6b' : pc.trait === 'brk' ? '#b69cff' : '#ffffff', align: 'left', outline: false });
+  txt(`${pc.n}구`, 64, 44, { size: 8, font: 'Galmuri7', color: '#cfd3ff', align: 'right', outline: false });
+  R(6, 54, 58, 2, '#3a3a3a');
+  R(6, 54, Math.max(1, Math.round(58 * (1 - f))), 2, f < 0.35 ? '#7ee081' : f < 0.7 ? '#ffd23f' : '#ff6b6b');
+}
+
+// ================= 선수 기록 (MVP · 통산) =================
+function newStats() {
+  const mk = () => Array.from({ length: 9 }, () => ({ ab: 0, h: 0, hr: 0, rbi: 0, k: 0 }));
+  return { my: mk(), opp: mk() };
+}
+function statK() {
+  const bk = batKey();
+  if (S.stats) S.stats[bk][S.order[bk]].k++;
+  const pc = curPitcher();
+  if (pc) pc.k++;
+}
+function showMVP() {
+  const el = $('end-mvp');
+  el.classList.add('hidden');
+  if (!S.stats || !S.staff) return;
+  const win = S.score.my >= S.score.opp ? 'my' : 'opp';
+  const team = win === 'my' ? S.my : S.opp;
+  let best = null;
+  S.stats[win].forEach((st, i) => {
+    const sc = st.h * 2 + st.hr * 3 + st.rbi * 2 - st.k * 0.3;
+    if (st.h + st.rbi > 0 && (!best || sc > best.sc)) best = { sc, i, st };
+  });
+  S.staff[win].forEach((pc) => {
+    if (!pc.n) return;
+    const sc = pc.k * 1.2 + pc.outs * 0.4 - pc.ra * 1.5;
+    if (!best || sc > best.sc) best = { sc, pc };
+  });
+  if (!best) return;
+  const who = S.twoP ? (win === 'my' ? '1P ' : '2P ') : '';
+  let line, detail;
+  if (best.pc) {
+    const pc = best.pc, ip = `${Math.floor(pc.outs / 3)}${pc.outs % 3 ? ` ${pc.outs % 3}/3` : ''}`;
+    line = `${pc.role} 투수${pc.trait ? ` (${PTRAITS[pc.trait]})` : ''}`;
+    detail = `${ip}이닝 · ${pc.k}탈삼진 · ${pc.ra}실점 · ${pc.n}구`;
+  } else {
+    const st = best.st;
+    line = batterLabel(S.roster[win][best.i], true);
+    detail = `${st.ab}타수 ${st.h}안타${st.hr ? ` · ${st.hr}홈런` : ''}${st.rbi ? ` · ${st.rbi}타점` : ''}`;
+  }
+  el.innerHTML = `<b>⭐ 오늘의 MVP ⭐</b><br>${escapeHtml(who + team.name)} · ${line}<br><small>${detail}</small>`;
+  el.classList.remove('hidden');
+}
+const CAREER_KEY = 'pb_career';
+function loadCareer() {
+  try { const c = JSON.parse(localStorage.getItem(CAREER_KEY) || 'null'); if (c && c.v === 1) return c; } catch (e) { /* 무시 */ }
+  return { v: 1, g: 0, w: 0, l: 0, d: 0, ab: 0, h: 0, hr: 0, k: 0, pk: 0 };
+}
+// 끝까지 마친 경기마다 내 팀 기록을 더함 (이 기기에 저장)
+function addCareer(result) {
+  if (!S.stats || !S.staff) return;
+  const c = loadCareer();
+  c.g++; c[result === 'win' ? 'w' : result === 'lose' ? 'l' : 'd']++;
+  for (const st of S.stats.my) { c.ab += st.ab; c.h += st.h; c.hr += st.hr; c.k += st.k; }
+  for (const pc of S.staff.my) c.pk += pc.k;
+  try { localStorage.setItem(CAREER_KEY, JSON.stringify(c)); } catch (e) { /* 저장 불가 환경 */ }
+}
+function showCareer() {
+  const el = $('career');
+  if (!el) return;
+  const c = loadCareer();
+  const f3 = (v) => v.toFixed(3).replace(/^0/, '');
+  el.textContent = !c.g ? '📊 통산 기록: 아직 끝까지 마친 경기가 없어요'
+    : `📊 통산 ${c.g}경기 ${c.w}승 ${c.l}패${c.d ? ` ${c.d}무` : ''} · 승률 ${c.w + c.l ? f3(c.w / (c.w + c.l)) : '-'} · 타율 ${c.ab ? f3(c.h / c.ab) : '-'} · 홈런 ${c.hr} · 삼진 ${c.k} · 탈삼진 ${c.pk}`;
+}
+
+// ================= 카메라 (홈런·끝내기·투수 교체 때 넓은 화면을 확대해서 따라감) =================
+function runnerXY(r) {
+  const vp = Math.min(3.999, r.pos);
+  const seg = Math.floor(vp), fr = vp - seg, a = BASES[seg], b = BASES[seg + 1];
+  return { x: lerp(a.x, b.x, fr), y: lerp(a.y, b.y, fr) };
+}
+function camTarget() {
+  const def = { x: W / 2, y: HH / 2, z: 1 };
+  if (S.screen !== 'play') return def;
+  if (S.phase === 'flight' && S.flight?.res.kind === 'HR' && S.ball) return { x: S.ball.x, y: S.ball.y, z: 1.8 };
+  if (S.wo) return { x: HP.x, y: HP.y - 16, z: 2 };
+  if (S.hrCele) {
+    if (!S.hrCele.home && S.runners.includes(S.hrCele.runner)) { const p = runnerXY(S.hrCele.runner); return { x: p.x, y: p.y - 6, z: 1.7 }; }
+    return { x: HP.x, y: HP.y - 16, z: 1.9 };
+  }
+  if (S.pchg) return { x: FPOS.P.x - 10, y: FPOS.P.y - 20, z: 1.35 };
+  return def;
+}
+function updateCam(dt) {
+  if (!S.cam) S.cam = { x: W / 2, y: HH / 2, z: 1 };
+  const c = S.cam, t = camTarget(), k = Math.min(1, dt * 3.5);
+  c.z += (t.z - c.z) * k; c.x += (t.x - c.x) * k; c.y += (t.y - c.y) * k;
+  if (Math.abs(c.z - 1) < 0.005 && t.z === 1) { c.z = 1; c.x = W / 2; c.y = HH / 2; }
+  const hw = W / (2 * c.z), hh = HH / (2 * c.z);
+  c.x = clamp(c.x, hw, W - hw); c.y = clamp(c.y, hh, HH - hh);
+}
+// 홈런: 동료 4명이 덕아웃에서 나와 홈에서 맞아주며 방방 / 끝내기: 팀 전체가 몰려나와 물세례
+function pushCeleActors(actors) {
+  if (S.hrCele) {
+    const c = S.hrCele, D = dugP(c.side, DUG_T0 + 26, -3);
+    const g = c.home ? 1 : clamp(((c.runner.pos || 0) - 2.4) / 1.3, 0, 1);
+    const offs = [[-12, -3], [12, -3], [-7, -11], [7, -11]];
+    offs.forEach(([ox, oy], i) => {
+      const x = lerp(D.x + i * 4, HP.x + ox, g), y = lerp(D.y, HP.y + oy, g) - (c.home ? Math.abs(Math.sin(S.time * 10 + i * 1.3)) * 3 : 0);
+      if (g > 0) actors.push({ y, draw: () => smallPlayer(x, y, c.team, { running: g < 1 }) });
+    });
+    if (c.home) { const y = HP.y - 5 - Math.abs(Math.sin(S.time * 9)) * 4; actors.push({ y: HP.y - 5, draw: () => smallPlayer(HP.x, y, c.team, { helmet: true }) }); }
+  }
+  if (S.wo) {
+    const w = S.wo, D = dugP(w.side, DUG_T0 + 26, -3), g = clamp(w.t / 1.1, 0, 1);
+    for (let i = 0; i < 8; i++) {
+      const an = (i / 8) * Math.PI * 2, ex = HP.x + Math.cos(an) * 13, ey = HP.y - 10 + Math.sin(an) * 6;
+      const x = lerp(D.x + (i % 4) * 4, ex, g), y = lerp(D.y + Math.floor(i / 4) * 3, ey, g) - (g >= 1 ? Math.abs(Math.sin(S.time * 11 + i)) * 4 : 0);
+      actors.push({ y, draw: () => smallPlayer(x, y, w.team, { running: g < 1 }) });
+    }
+    const hy = HP.y - 10 - (w.t > 1.1 ? Math.abs(Math.sin(S.time * 8)) * 5 : 0);
+    actors.push({ y: HP.y - 10, draw: () => smallPlayer(HP.x, hy, w.team, { helmet: true }) });
+  }
+}
+
 function startGame() {
   S.inning = 1; S.half = 'top'; S.score = { my: 0, opp: 0 }; S.line = { my: [], opp: [] };
   S.hbpCount = 0; S.brawl = null; S.brawlPending = false;
@@ -816,6 +1039,8 @@ function startGame() {
   const oppDef = rosterDefense(S.roster.opp);
   for (const k in oppDef) oppDef[k] *= 1 + 0.04 * (S.lvl || 0);
   S.defense = { my: rosterDefense(S.roster.my), opp: oppDef };
+  S.staff = { my: makeStaff(), opp: makeStaff() }; S.pIdx = { my: 0, opp: 0 };
+  S.stats = newStats(); S.paWalk = false; S.hrCele = null; S.wo = null; S.pchg = null;
   makeFielders();
   S.screen = 'play';
   startHalf();
@@ -830,7 +1055,7 @@ function startHalf() {
   S.batterVisible = true; S.batterP = -1;
   for (const f of S.fielders) { f.x = f.home.x; f.y = f.home.y; f.target = null; }
   const label = `${S.inning}회${S.half === 'top' ? '초' : '말'}`;
-  showMsg(label, userBatting() ? '공격! 공이 오면 타이밍 맞춰 스윙' : '수비! 구종 고르고 클릭해서 투구', { dur: 2 });
+  showMsg(label, S.twoP ? `${batTeam().abbr} 공격 · ${fieldTeam().abbr} 투구` : userBatting() ? '공격! 공이 오면 타이밍 맞춰 스윙' : '수비! 구종 고르고 클릭해서 투구', { dur: 2 });
   S.ex[sideOf(batKey())] += 0.5;
   sfx.charge();
   setPhase('between', 2.6);
@@ -842,16 +1067,19 @@ function advanceOrder() {
   if (!S.paDone) return;
   S.paDone = false;
   const k = batKey();
+  if (!S.paWalk && S.stats) S.stats[k][S.order[k]].ab++; // 볼넷·몸에 맞는 공은 타수 아님
+  S.paWalk = false;
   S.order[k] = (S.order[k] + 1) % 9;
 }
 
 const inZone = (p) => p.x >= ZONE.x0 - 1 && p.x <= ZONE.x1 + 1 && p.y >= ZONE.y0 - 1 && p.y <= ZONE.y1 + 1;
 const PITCH_NAMES = { fast: '직구', curve: '커브', change: '체인지업', slider: '슬라이더', fork: '포크볼' };
 const HBP_X = 191.5; // 이보다 몸쪽이면 타자 몸에 맞음
-const aimPos = () => ({ x: 199.5 + 11 * Math.sin(S.time * 1.25), y: 192 + 8.5 * Math.sin(S.time * 1.7 + 1) });
+// 조준점은 계속 흔들림. 투수가 지치면 더 크게 흔들려 존에 넣기 어려워짐
+const aimPos = () => { const w = 1 + 0.5 * (S.screen === 'play' ? fatigue(curPitcher()) : 0); return { x: 199.5 + 11 * w * Math.sin(S.time * 1.25), y: 192 + 8.5 * w * Math.sin(S.time * 1.7 + 1) }; };
 
 function makePitch(type, to, hbp = false) {
-  const spec = {
+  const base = {
     fast: { v: [138, 152], dur: 0.9, brk: 0, drop: 0 },
     curve: { v: [112, 124], dur: 1.15, brk: -10, drop: -8 },
     change: { v: [122, 132], dur: 1.05, brk: 4, drop: -3 },
@@ -859,12 +1087,20 @@ function makePitch(type, to, hbp = false) {
     slider: { v: [128, 137], dur: 1.0, brk: 7, drop: 1, late: true },
     fork: { v: [130, 140], dur: 0.98, brk: 0, drop: 8, late: true },
   }[type];
-  const speed = Math.round(rand(spec.v[0], spec.v[1]));
-  const dur = spec.dur - (type === 'fast' ? (speed - 138) * 0.005 : 0);
+  // 투수 특성(강속구: 직구 +5km / 변화구 장인: 꺾임 ↑)과 체력(지치면 느려지고 덜 꺾임)
+  const pc = curPitcher(), f = fatigue(pc);
+  const spec = { ...base };
+  const bk = (pc?.trait === 'brk' && type !== 'fast' && type !== 'change' ? 1.35 : 1) * (1 - 0.35 * f);
+  spec.brk = base.brk * bk; spec.drop = base.drop * bk;
+  let speed = Math.round(rand(base.v[0], base.v[1]));
+  if (pc?.trait === 'fire' && type === 'fast') speed += 5;
+  speed -= Math.round(8 * f);
+  const dur = base.dur - (type === 'fast' ? (speed - 138) * 0.005 : 0) + 0.08 * f;
+  if (pc) pc.n++;
   S.pitch = { type, speed, dur, to, from: { ...REL }, brk: hbp ? 0 : spec.brk, drop: hbp ? 0 : spec.drop, late: !!spec.late && !hbp, t: 0, inZone: !hbp && inZone(to), hbp };
   S.swing = null;
   S.ball = null;
-  S.info = userBatting() ? '...' : `${PITCH_NAMES[type]} ${speed}km`;
+  S.info = humanBats() ? '...' : `${PITCH_NAMES[type]} ${speed}km`;
   S.pitcherP = 0;
   setPhase('windup');
 }
@@ -872,20 +1108,23 @@ function makePitch(type, to, hbp = false) {
 function cpuPitch() {
   const type = pick(['fast', 'fast', 'fast', 'curve', 'change', 'slider', 'fork']);
   let tx, ty;
-  if (Math.random() < 0.62) { tx = rand(195, 205); ty = rand(187, 197); }
+  const tired = fatigue(curPitcher()); // 지치면 제구가 흔들림
+  if (Math.random() < 0.62 - 0.2 * tired) { tx = rand(195, 205); ty = rand(187, 197); }
   else {
     const s = Math.random();
     if (s < 0.35) { tx = rand(191.8, 192.8); ty = rand(185, 200); }
     else if (s < 0.7) { tx = rand(208, 213); ty = rand(185, 200); }
     else { tx = rand(194, 206); ty = Math.random() < 0.5 ? rand(179, 184) : rand(201, 205); }
   }
-  if (Math.random() < 0.02) makePitch('fast', { x: rand(184, 189), y: rand(188, 197) }, true);
+  if (Math.random() < 0.02 + 0.03 * tired) makePitch('fast', { x: rand(184, 189), y: rand(188, 197) }, true);
   else makePitch(type, { x: tx, y: ty });
   // 내가 요청한 도루는 투구 동작과 함께 스타트
   if (S.stealReq) { S.stealReq = false; const c = stealCandidate(); if (c) beginSteal(c); updateControls(); }
 }
 
-function userContact(diff, zoneOk) {
+function userContact(diff, zoneOk, p) {
+  // 2스트라이크 포크볼: 타이밍이 맞아도 공이 방망이 밑으로 뚝 떨어져 헛스윙하기 쉬움
+  if (p && p.type === 'fork' && S.strikes >= 2 && Math.random() < (zoneOk ? 0.3 : 0.5)) return { kind: 'miss', fork: true };
   const ad = (Math.abs(diff) / (batterHas('con') ? 1.3 : 1)) * (1 + 0.07 * (S.lvl || 0)); // 난이도가 오를수록 타이밍 판정이 엄격
   const pw = batterHas('pow');
   let tier = ad < 0.04 ? 3 : ad < 0.085 ? 2 : ad < 0.14 ? 1 : 0;
@@ -921,6 +1160,7 @@ function cpuDecide(p) {
   if (S.strikes >= 2) chase += 0.15;
   if (S.balls >= 3) chase -= 0.15;
   if (batterHas('con')) chase -= 0.08;
+  if (p.type === 'fork' && S.strikes >= 2) chase += 0.12; // 2스트라이크 포크볼은 더 잘 따라 나옴
   chase = clamp(chase - 0.02 * (S.lvl || 0), 0.05, 0.8); // 토너먼트 난이도가 오르면 조금 덜 속음
   if (Math.random() > (p.inZone ? 0.78 : chase)) return null;
   // 따라 나온 유인구는 대부분 헛스윙, 맞혀도 파울·빗맞은 타구
@@ -928,6 +1168,7 @@ function cpuDecide(p) {
   if (guess) contactP += 0.08; else if (p.type !== 'fast') contactP -= 0.06;
   if (batterHas('con')) contactP += 0.1;
   contactP += 0.035 * (S.lvl || 0); // 토너먼트 난이도
+  if (p.type === 'fork' && S.strikes >= 2) contactP -= 0.2; // 2스트라이크 포크볼은 헛스윙이 잘 나옴
   const pw = batterHas('pow');
   let res;
   if (Math.random() > contactP) res = { kind: 'miss' };
@@ -962,17 +1203,23 @@ function userAction() {
     const a = aimPos();
     const hbp = a.x < HBP_X;
     makePitch(S.pitchType, hbp ? { x: Math.min(a.x, 189), y: a.y } : { x: a.x, y: a.y }, hbp);
-    S.cpuSwing = cpuDecide(S.pitch);
-    // 상대 주자의 도루 시도
-    const c = stealCandidate();
-    if (c && S.cpuStealPlan && !S.cpuSwing?.bunt) beginSteal(c);
+    if (S.twoP) {
+      // 2인 대전: 타자도 사람. 타자가 미리 요청한 도루는 투구와 함께 스타트
+      S.cpuSwing = null;
+      if (S.stealReq) { S.stealReq = false; const c = stealCandidate(); if (c) beginSteal(c); updateControls(); }
+    } else {
+      S.cpuSwing = cpuDecide(S.pitch);
+      // 상대 주자의 도루 시도
+      const c = stealCandidate();
+      if (c && S.cpuStealPlan && !S.cpuSwing?.bunt) beginSteal(c);
+    }
     S.cpuStealPlan = false;
-  } else if (S.phase === 'pitch' && userBatting() && !S.swing) {
+  } else if (S.phase === 'pitch' && humanBats() && !S.swing) {
     S.bunt = false;
     const p = S.pitch;
     const contactAt = p.t + LEAD;
     const diff = contactAt - p.dur;
-    S.swing = { contactAt, diff, res: p.hbp ? { kind: 'miss' } : userContact(diff, p.inZone), done: false };
+    S.swing = { contactAt, diff, res: p.hbp ? { kind: 'miss' } : userContact(diff, p.inZone, p), done: false };
     S.batterP = 0;
     sfx.swing();
   }
@@ -1322,6 +1569,7 @@ function onFlightLanded() {
   }
   const names = { '1B': '안타!', '2B': '2루타!', '3B': '3루타!', HR: '홈런!!' };
   const n = { '1B': 1, '2B': 2, '3B': 3, HR: 4 }[k];
+  if (S.stats) { const st = S.stats[bk][S.order[bk]]; st.h++; if (k === 'HR') st.hr++; }
   if (k === 'HR') {
     fireworks(f.to.x, 30);
     sfx.fanfare();
@@ -1330,6 +1578,8 @@ function onFlightLanded() {
     S.ball = null;
     advance(n, team);
     queueChant(bs, 'hr', 1.3);
+    // 홈런 타자가 베이스를 도는 동안 카메라가 따라가고, 홈에서 동료들이 맞아줌
+    S.hrCele = { runner: S.runners[S.runners.length - 1], side: bs, team, home: false, greet: 0 };
   } else {
     excite(bs, 0.6 + n * 0.25, names[k]);
     queueChant(bs, 'hit', 0.6);
@@ -1702,7 +1952,7 @@ function stealOr(next, wasStrikeout = false) {
   });
 }
 // 주자 리드: 투구 전후로 베이스에서 몇 걸음 나와 있음. 도루하려는 주자는 더 크게(투수가 눈치챌 수 있음)
-function stealIntent() { return userBatting() ? !!S.stealReq : !!S.cpuStealPlan; }
+function stealIntent() { return humanBats() ? !!S.stealReq : !!S.cpuStealPlan; }
 function updateLeads(dt) {
   const leadPhase = S.screen === 'play' && ['between', 'aim', 'windup', 'pitch'].includes(S.phase) && !S.brawl;
   for (const r of S.runners) {
@@ -1786,7 +2036,7 @@ const PICKOFF_RATE = 0.15;
 function tryPickoff() {
   const c = stealCandidate();
   if (!c || S.outs >= 3) return false;
-  const intent = userBatting() ? S.stealReq : S.cpuStealPlan;
+  const intent = humanBats() ? S.stealReq : S.cpuStealPlan;
   if (!intent || Math.random() >= PICKOFF_RATE) return false;
   S.stealReq = false; S.cpuStealPlan = false;
   const r = c.runner, spd = r.spd || 1;
@@ -1805,6 +2055,7 @@ function tryPickoff() {
 // 주자 아웃이지만 타석은 계속되는 경우
 function recordOutKeepBatter(text) {
   S.outs++;
+  if (curPitcher()) curPitcher().outs++;
   sfx.out();
   showMsg(text, S.outs >= 3 ? '' : `${S.outs} 아웃`, { color: '#ff8c8c' });
 }
@@ -1817,13 +2068,13 @@ function buntResult(p) {
   return { kind: 'BUNT', a: rand(-0.75, 0.75), bunt: true };
 }
 function toggleBunt() {
-  if (!(S.screen === 'play' && userBatting())) return;
+  if (!(S.screen === 'play' && humanBats())) return;
   if (!['between', 'windup', 'pitch'].includes(S.phase) || S.swing) return;
   S.bunt = !S.bunt;
   updateControls();
 }
 function requestSteal() {
-  if (!(S.screen === 'play' && userBatting())) return;
+  if (!(S.screen === 'play' && humanBats())) return;
   if (!['between', 'windup'].includes(S.phase) || S.steal) return;
   const c = stealCandidate();
   if (!c) { showMsg('도루할 주자가 없어요', '', { big: false, color: '#cfd3ff', dur: 0.9 }); return; }
@@ -1833,6 +2084,7 @@ function requestSteal() {
 
 function recordOut(text) {
   S.outs++;
+  if (curPitcher()) curPitcher().outs++;
   sfx.out();
   S.batterRunner = null;
   const fs = sideOf(S.half === 'top' ? 'my' : 'opp');
@@ -1842,14 +2094,14 @@ function recordOut(text) {
 
 function resolveCount(kind) {
   const p = S.pitch;
-  const userB = userBatting();
+  const userB = humanBats();
   const fs = sideOf(S.half === 'top' ? 'my' : 'opp');
   S.bunt = false;
   const stealDone = () => { const st = S.steal; if (st) { st.runner.target = Math.max(st.runner.target, st.to); st.runner.rate = null; st.runner.frozen = false; S.steal = null; } for (const r of S.runners) { r.frozen = false; r.rate = null; } };
   if (kind === 'hbp') {
     stealDone();
     sfx.mitt(); sfx.out();
-    S.paDone = true;
+    S.paDone = true; S.paWalk = true;
     S.hbpCount = (S.hbpCount || 0) + 1;
     if (S.hbpCount >= 2) S.brawlPending = true;
     showMsg('몸에 맞는 공!', S.hbpCount >= 2 ? `오늘만 벌써 ${S.hbpCount}번째 데드볼!` : '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
@@ -1861,7 +2113,7 @@ function resolveCount(kind) {
   if (kind === 'ball') {
     S.balls++;
     if (S.balls >= 4) {
-      S.paDone = true;
+      S.paDone = true; S.paWalk = true;
       showMsg('볼넷!', '1루로 걸어갑니다', { color: '#9ad1ff' });
       walk(batTeam());
       stealDone();
@@ -1874,7 +2126,7 @@ function resolveCount(kind) {
     if (S.strikes < 2) S.strikes++;
     showMsg('파울', '', { big: false, color: '#ffffff', dur: 0.9 });
   } else if (kind === 'buntFoul' && S.strikes >= 2) {
-    S.strikes = 3; S.paDone = true;
+    S.strikes = 3; S.paDone = true; statK();
     excite(fs, 0.9, '삼진!!'); queueChant(fs, 'k', 0.5);
     recordOut('스리번트 파울 삼진!');
     return afterPlay();
@@ -1887,12 +2139,13 @@ function resolveCount(kind) {
     if (S.strikes >= 3) {
       S.paDone = true;
       excite(fs, 0.9, '삼진!!'); queueChant(fs, 'k', 0.5);
-      recordOut(look ? '루킹 삼진!' : '헛스윙 삼진!');
+      statK();
+      recordOut(look ? '루킹 삼진!' : p && p.type === 'fork' ? '포크볼 헛스윙 삼진!' : '헛스윙 삼진!');
       return stealOr(() => afterPlay(), true);
     }
     let sub = '';
     if (!look && userB && S.swing && S.swing.res.kind === 'miss') {
-      sub = !p.inZone && Math.abs(S.swing.diff) < 0.13 ? '볼에 속았어요' : S.swing.diff < 0 ? '너무 빨랐어요' : '너무 늦었어요';
+      sub = S.swing.res.fork ? '포크볼이 뚝 떨어졌어요!' : !p.inZone && Math.abs(S.swing.diff) < 0.13 ? '볼에 속았어요' : S.swing.diff < 0 ? '너무 빨랐어요' : '너무 늦었어요';
     } else if (!look && !userB && !p.inZone) {
       sub = '유인구에 속았다!';
       excite(fs, 0.5, '속았다!');
@@ -1906,6 +2159,8 @@ function resolveCount(kind) {
 function scoreRun(r) {
   const k = batKey();
   S.score[k]++;
+  if (S.stats) S.stats[k][S.order[k]].rbi++;
+  if (curPitcher()) curPitcher().ra++;
   S.line[k][S.inning - 1] = (S.line[k][S.inning - 1] || 0) + 1;
   excite(sideOf(k), 0.7, '득점!!');
   if (S.chantQ?.kind !== 'hr') queueChant(sideOf(k), 'run', 0.7);
@@ -1914,6 +2169,7 @@ function scoreRun(r) {
 
 function afterPlay() {
   advanceOrder();
+  S.hrCele = null;
   S.closeHold = false;
   S.bump = null; S.cs = null;
   S.bunt = false; S.stealReq = false; S.steal = null;
@@ -1921,9 +2177,11 @@ function afterPlay() {
   S.post = null;
   // 끝내기 체크
   if (S.half === 'bottom' && S.inning >= INNINGS && S.score.my > S.score.opp) {
-    showMsg('끝내기!!', `${S.my.abbr} 승리!`, { dur: 2.5, color: '#ff5d8f' });
+    showMsg('끝내기!!', `${S.my.abbr} 승리! 물세례!`, { dur: 3.2, color: '#ff5d8f' });
     fireworks(200, 40); excite('R', 1.6, '끝내기!!');
-    return gameOver(2.6);
+    S.wo = { t: 0, team: S.my, side: 'R' };
+    S.closeHold = false;
+    return setPhase('walkoff');
   }
   if (S.outs >= 3) return endHalf();
   nextBatter();
@@ -1996,6 +2254,7 @@ function update(dt) {
   if (S.impact) { S.impact.t += dt; if (S.impact.t > 0.4) S.impact = null; }
   if (S.hbpFx) { S.hbpFx.t += dt; if (S.hbpFx.t > 0.9) S.hbpFx = null; }
   if (S.cut > 0) S.cut -= dt;
+  updateCam(dt);
 
   // 수비수 이동
   for (const f of S.fielders) {
@@ -2048,13 +2307,14 @@ function update(dt) {
         for (const r of S.runners) { r.rate = null; r.frozen = false; r.pos = r.target; r.base = r.target; }
         saveLive(); // 투구마다 경기 상태 저장
         // 상대 주자의 이번 투구 도루 결심 (준족 35%, 보통 10%)
-        if (!userBatting()) {
+        if (!humanBats()) {
           const c = stealCandidate();
           S.cpuStealPlan = !!c && S.outs < 2 && Math.random() < ((c.runner.spd || 1) > 1.12 ? 0.35 : 0.1);
         }
+        if (autoPitchChange()) break; // 상대(컴퓨터) 투수가 지치면 투수 교체
         if (tryThrowOver()) break; // 1루 견제구 (가끔)
         if (tryPickoff()) break; // 투수 견제
-        if (userBatting()) cpuPitch(); else setPhase('aim');
+        if (humanPitches()) setPhase('aim'); else cpuPitch();
       }
       break;
     case 'windup':
@@ -2067,7 +2327,7 @@ function update(dt) {
       p.t += dt;
       if (S.steal) moveRunners(dt);
       // 번트 자세면 공이 오는 순간 자동으로 갖다 댐
-      if (userBatting() && S.bunt && !S.swing && p.t >= p.dur - 0.02) S.swing = { contactAt: p.t, diff: 0, res: p.hbp ? { kind: 'miss', bunt: true } : buntResult(p), done: false, bunt: true };
+      if (humanBats() && S.bunt && !S.swing && p.t >= p.dur - 0.02) S.swing = { contactAt: p.t, diff: 0, res: p.hbp ? { kind: 'miss', bunt: true } : buntResult(p), done: false, bunt: true };
       if (p.t >= p.dur) S.info = `${PITCH_NAMES[p.type]} ${p.speed}km`;
       S.ballNow = ballPos(p);
       if (p.hbp && p.t >= p.dur * 0.9) {
@@ -2077,7 +2337,7 @@ function update(dt) {
         resolveCount('hbp');
         break;
       }
-      const sw = userBatting() ? S.swing : S.cpuSwing;
+      const sw = humanBats() ? S.swing : S.cpuSwing;
       if (sw && sw.cpu && !sw.animated && p.t >= sw.contactAt - LEAD) { sw.animated = true; S.batterP = 0; sfx.swing(); S.swing = sw; }
       if (sw && !sw.done && p.t >= sw.contactAt) {
         sw.done = true;
@@ -2111,7 +2371,8 @@ function update(dt) {
     }
     case 'running': {
       const moving = moveRunners(dt);
-      if (!moving && !S.post && S.pt > 0.8) { if (S.brawlPending) startBrawl(); else afterPlay(); }
+      if (S.hrCele) { if (!S.runners.includes(S.hrCele.runner)) S.hrCele.home = true; if (S.hrCele.home) S.hrCele.greet += dt; }
+      if (!moving && !S.post && S.pt > 0.8 && !(S.hrCele && S.hrCele.greet < 2)) { if (S.brawlPending) startBrawl(); else afterPlay(); }
       break;
     }
     case 'brawl':
@@ -2129,11 +2390,22 @@ function update(dt) {
     case 'over':
       if (S.pt >= S.wait && !S.overShown) { S.overShown = true; finishGame(); }
       break;
+    case 'walkoff':
+      S.wo.t += dt;
+      // 물세례: 영웅(타자) 머리 위로 물방울
+      if (S.wo.t > 1.3 && S.wo.t < 3.4) for (let i = 0; i < 3; i++) S.particles.push({ x: HP.x + rand(-7, 7), y: HP.y - rand(22, 30), vx: rand(-12, 12), vy: rand(10, 40), g: 260, life: 0.5, c: Math.random() < 0.5 ? '#7fd3ff' : '#c9f0ff' });
+      if (S.wo.t > 1.2 && S.wo.t - dt <= 1.2) { sfx.cheer(1.5); confetti('R', 30); }
+      if (S.wo.t >= 4.2) { S.wo = null; gameOver(0.2); }
+      break;
+    case 'pchange':
+      updatePitchChange(dt);
+      break;
   }
 }
 
 // 투수가 마운드에 가만히 있으면 큰 투수 그림, 수비하러 움직이면 수비수 그림
 function pitcherIdle() {
+  if (S.pchg) return false;
   const pf = S.fielders.find((f) => f.role === 'P');
   return !pf || (!pf.pose && !pf.target && !pf.hasBall && Math.hypot(pf.x - pf.home.x, pf.y - pf.home.y) < 1.5);
 }
@@ -2294,10 +2566,13 @@ function render() {
   ctx.imageSmoothingEnabled = false;
   const close = isClose();
   if (close !== S.lastView) { S.cut = 0.12; S.lastView = close; }
+  const cam = !close && S.cam && S.cam.z > 1.01;
+  if (cam) { G.save(); G.translate(W / 2, HH / 2); G.scale(S.cam.z, S.cam.z); G.translate(-S.cam.x, -S.cam.y); }
   if (close) renderClose(); else renderWide();
 
   for (const p of S.particles) if (!(p.delay > 0)) R(p.x, p.y, 2, 2, p.c);
   if (!close) for (const b of S.bubbles) drawBubble(b);
+  if (cam) G.restore();
   drawHUD();
   if (S.var) drawVAR(); else if (S.cs) drawCaught(); else drawMsg();
   if (S.cut > 0) { G.fillStyle = `rgba(0,0,0,${Math.min(1, S.cut / 0.12)})`; G.fillRect(0, 0, W, HH); }
@@ -2318,7 +2593,9 @@ function renderWide() {
   const actors = [];
   if (S.brawl) for (const p of S.brawl.people) actors.push({ y: p.y, draw: () => drawBrawlPerson(p) });
   else {
-  for (const f of S.fielders) if (!(f.role === 'P' && pitcherIdle())) actors.push({ y: f.y, draw: () => drawFielder(f, fieldT) });
+  for (const f of S.fielders) if (!(f.role === 'P' && (pitcherIdle() || S.pchg))) actors.push({ y: f.y, draw: () => drawFielder(f, fieldT) });
+  if (S.pchg) pushPitchChangeActors(actors);
+  if (S.hrCele || S.wo) pushCeleActors(actors);
   for (const r of S.runners) {
     const vp = r.pos + (r.lead || 0);
     const seg = Math.min(3, Math.floor(vp)), fr = vp - seg;
@@ -2337,6 +2614,7 @@ function renderWide() {
   }
   if (S.bump) actors.push({ y: S.bump.y, draw: () => drawBaseUmp(S.bump.x, S.bump.y, S.bump.call, S.bump.t) });
   actors.sort((a, b) => a.y - b.y).forEach((a) => a.draw());
+  if (S.pchg) drawCoachBubble();
 
   if (S.brawl) drawBrawlFx();
   else if (pitcherIdle()) drawPitcher(fieldT, S.screen === 'attract' ? Math.min(1, S.pitcherP) : S.pitcherP);
@@ -2428,12 +2706,13 @@ function drawHUD() {
   const occ = (b) => S.runners.some((r) => r.pos === r.target && r.base === b);
   const dm = (x, y, on) => { const c = on ? '#ffd23f' : '#55597a'; R(x - 2, y, 5, 1, c); R(x, y - 2, 1, 5, c); R(x - 1, y - 1, 3, 3, c); };
   dm(55, 22, occ(2)); dm(61, 28, occ(1)); dm(49, 28, occ(3));
+  drawPitcherHUD();
   // 오른쪽: 상황 안내
   R(W - 79, 3, 76, 38, 'rgba(12,12,20,0.85)');
-  txt(userBatting() ? '⚾ 공격' : '🧤 수비', W - 41, 5, { size: 10, font: 'Galmuri9', color: userBatting() ? '#ff8c8c' : '#9ad1ff', outline: false });
+  txt(S.twoP ? `⚾ ${batTeam().abbr} 공격` : userBatting() ? '⚾ 공격' : '🧤 수비', W - 41, 5, { size: 10, font: 'Galmuri9', color: userBatting() ? '#ff8c8c' : '#9ad1ff', outline: false });
   const line2 = S.phase === 'aim' ? `구종: ${PITCH_NAMES[S.pitchType]}` : S.info;
   txt(line2 || '', W - 41, 17, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false });
-  const hint = S.phase === 'aim' ? '클릭=투구' : userBatting() ? (S.bunt ? '번트 자세!' : S.stealReq || S.steal ? '도루 준비!' : 'B번트 S도루') : '';
+  const hint = S.phase === 'aim' ? '클릭=투구' : humanBats() ? (S.bunt ? '번트 자세!' : S.stealReq || S.steal ? '도루 준비!' : 'B번트 S도루') : '';
   txt(hint, W - 41, 29, { size: 10, font: 'Galmuri9', color: '#a5a9c9', outline: false });
 }
 
@@ -2631,6 +2910,7 @@ function beginMatch(keepTeam) {
   } else { S.lvl = 0; S.opp = oppTeamFromUI(S.my, true); }
   $('intro-note').textContent = S.tourMatch
     ? `🏆 토너먼트 ${ROUND_NAMES[T.rounds.length - 1]} · 5이닝(동점이면 연장) · 난이도 ${'★'.repeat(S.lvl + 1)}`
+    : S.twoP ? `👥 2인 대전 · 초: 1P(${S.my.abbr}) 투구 · 2P(${S.opp.abbr}) 타격 / 말: 반대 · 한 기기에서 번갈아`
     : '5이닝 경기 · 초: 내가 투구 / 말: 내가 타격';
   S.roster = { my: makeRoster(myLineup), opp: makeRoster(randomLineup()) };
   $('intro-lu-away').innerHTML = lineupText(S.roster.opp); $('intro-lu-home').innerHTML = lineupText(S.roster.my);
@@ -2657,6 +2937,9 @@ async function finishGame() {
   const { my, opp } = S.score;
   const result = my > opp ? 'win' : my < opp ? 'lose' : 'draw';
   $('end-title').textContent = { win: '🏆 승리!', lose: '패배…', draw: '무승부' }[result];
+  if (S.twoP) $('end-title').textContent = result === 'draw' ? '무승부' : `🏆 ${result === 'win' ? '1P ' + S.my.name : '2P ' + S.opp.name} 승리!`;
+  showMVP();
+  if (!S.twoP) addCareer(result);
   const inTour = !!S.tourMatch;
   if (inTour) {
     const roundName = ROUND_NAMES[T.rounds.length - 1];
@@ -2670,8 +2953,9 @@ async function finishGame() {
   $('end-score').textContent = `${S.my.name} ${my} : ${opp} ${S.opp.name}`;
   $('end').classList.remove('hidden');
   if (result === 'win') { excite('R', 1.6, '우승이다!!'); fireworks(200, 60); sfx.fanfare(); }
-  else if (result === 'lose') excite('L', 1.6, '이겼다!!');
+  else if (result === 'lose') { excite('L', 1.6, '이겼다!!'); if (S.twoP) { fireworks(200, 60); sfx.fanfare(); } }
   const save = $('end-save');
+  if (S.twoP) { save.textContent = '2인 대전은 기록에 저장하지 않아요'; return; }
   if (!dbEnabled) { save.textContent = '(기록 저장소 미설정)'; return; }
   save.textContent = '기록 저장 중…';
   try {
@@ -2686,11 +2970,12 @@ async function finishGame() {
 // 투구 직전마다 이닝·점수·아웃·볼카운트·주자·타순·라인업을 저장. 다시 들어오면 그 투구 직전부터 이어서.
 const LIVE_KEY = 'pb_live';
 function saveLive() {
-  if (S.screen !== 'play' || S.brawl) return;
+  if (S.screen !== 'play' || S.brawl || S.pchg) return;
   const L = {
     v: 1, at: Date.now(), tour: !!S.tourMatch, lvl: S.lvl || 0,
     my: S.my, opp: S.opp, inning: S.inning, half: S.half, outs: S.outs, balls: S.balls, strikes: S.strikes,
     score: S.score, line: S.line, order: S.order, roster: S.roster, defense: S.defense, hbpCount: S.hbpCount || 0,
+    staff: S.staff, pIdx: S.pIdx, stats: S.stats, twoP: !!S.twoP,
     runners: S.runners.map((r) => ({ base: r.base, spd: r.spd, k: r.team === S.my ? 'my' : 'opp' })),
   };
   try { localStorage.setItem(LIVE_KEY, JSON.stringify(L)); } catch (e) { /* 저장 불가 환경 */ }
@@ -2718,6 +3003,8 @@ function resumeLive(L) {
   S.hbpCount = L.hbpCount; S.brawl = null; S.brawlPending = false;
   S.history = []; S.pendingEnd = false; S.particles = []; S.bubbles = [];
   S.roster = L.roster; S.order = { ...L.order }; S.paDone = false; S.defense = L.defense;
+  S.staff = L.staff || { my: makeStaff(), opp: makeStaff() }; S.pIdx = L.pIdx || { my: 0, opp: 0 };
+  S.stats = L.stats || newStats(); S.twoP = !!L.twoP; S.paWalk = false; S.hrCele = null; S.wo = null; S.pchg = null;
   renderBackground(); genFans();
   makeFielders();
   S.screen = 'play';
@@ -2878,6 +3165,7 @@ function showTourBoard() {
   $('tour-play').textContent = mm ? '다음 경기 ▶' : '새 토너먼트';
 }
 function tourPlayNext() {
+  S.twoP = false;
   const mm = tourMyMatch();
   if (!mm) { tourClear(); return openTourSetup(); }
   const me = tourMe();
@@ -2906,7 +3194,7 @@ function goTitle() {
   for (const id of ['end', 'tour', 'resume', 'lineup']) $(id).classList.add('hidden');
   $('title').classList.remove('hidden');
   S.screen = 'attract'; S.fielders = []; S.runners = []; S.msg = null; setDecor(); loadRecords(); updateControls();
-  updateTourBtn();
+  updateTourBtn(); showCareer();
 }
 function updateTourBtn() {
   $('tour-btn').textContent = T && T.champion === null ? '🏆 토너먼트 이어하기' : '🏆 토너먼트 (10팀)';
@@ -2935,13 +3223,17 @@ function askResume() {
 }
 
 function updateControls() {
-  const pitching = S.screen === 'play' && !userBatting();
+  const pitching = S.screen === 'play' && humanPitches();
   $('pitch-pick').classList.toggle('hidden', !pitching);
-  $('bat-pick').classList.toggle('hidden', !(S.screen === 'play' && userBatting()));
+  $('bat-pick').classList.toggle('hidden', !(S.screen === 'play' && humanBats()));
+  const canChange = S.screen === 'play' && pitching && S.staff && S.pIdx[fieldKey()] < S.staff[fieldKey()].length - 1;
+  $('pchange-btn').classList.toggle('hidden', !canChange);
+  document.body.classList.toggle('duo', S.screen === 'play' && !!S.twoP);
   $('bunt-btn').classList.toggle('active', !!S.bunt);
   $('steal-btn').classList.toggle('active', !!(S.stealReq || S.steal));
   document.querySelectorAll('.pitch').forEach((b) => b.classList.toggle('active', b.dataset.type === S.pitchType));
   $('help').textContent = S.screen !== 'play' ? '팀을 고르고 경기를 시작하세요'
+    : S.twoP ? '투수: 1~5 구종·탭=투구 / 타자: 공 오면 탭=스윙'
     : userBatting() ? '스페이스/클릭=스윙 · B=번트 자세 · S=도루'
       : '1~5로 구종 선택 → 조준점이 존 안에 있을 때 클릭!';
 }
@@ -2959,19 +3251,22 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '5') setPitchType('fork');
   if (e.code === 'KeyB') toggleBunt();
   if (e.code === 'KeyS') requestSteal();
+  if (e.code === 'KeyP') requestPitchChange();
 });
 cv.addEventListener('pointerdown', (e) => { e.preventDefault(); userAction(); });
 document.querySelectorAll('.pitch').forEach((b) => b.addEventListener('click', () => { b.blur(); setPitchType(b.dataset.type); }));
 $('bunt-btn').onclick = (e) => { e.currentTarget.blur(); toggleBunt(); };
 $('steal-btn').onclick = (e) => { e.currentTarget.blur(); requestSteal(); };
-$('start-btn').onclick = () => openLineup();
+$('pchange-btn').onclick = (e) => { e.currentTarget.blur(); requestPitchChange(); };
+$('start-btn').onclick = () => { S.twoP = false; openLineup(); };
+$('duo-btn').onclick = () => { S.twoP = true; openLineup(); };
 $('lineup-go').onclick = () => beginMatch(true);
 $('lineup-back').onclick = () => { $('lineup').classList.add('hidden'); if (S.tourMatch) { S.tourMatch = null; showTourBoard(); } else $('title').classList.remove('hidden'); };
 $('lineup-default').onclick = () => { myLineup = DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] })); saveLineup(myLineup); buildLineupUI(); };
 $('lineup-random').onclick = () => { myLineup = randomLineup(); saveLineup(myLineup); buildLineupUI(); };
 $('again-btn').onclick = () => { S.tourMatch = null; beginMatch(true); };
 $('menu-btn').onclick = () => goTitle();
-$('tour-btn').onclick = () => (T && T.champion === null ? showTourBoard() : openTourSetup());
+$('tour-btn').onclick = () => (S.twoP = false) || (T && T.champion === null ? showTourBoard() : openTourSetup());
 $('tour-try-btn').onclick = () => { if (T && T.champion === null) showTourBoard(); else { goTitle(); openTourSetup(); } };
 $('tour-next-btn').onclick = () => { S.screen = 'attract'; S.fielders = []; S.runners = []; S.msg = null; updateControls(); showTourBoard(); };
 $('tour-back').onclick = () => goTitle();
@@ -3040,6 +3335,7 @@ makeFielders();
 setDecor();
 updateControls();
 loadRecords();
+showCareer();
 T = tourLoad();
 updateTourBtn();
 askResume();
