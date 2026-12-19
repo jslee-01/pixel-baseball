@@ -38,7 +38,7 @@
         <div class="row">
           <button id="start-btn" class="btn big">경기 시작</button>
           <button id="tour-btn" class="btn big tour">🏆 토너먼트 (10팀)</button>
-          <button id="duo-btn" class="btn big duo">👥 2인 대전</button>
+          <button id="online-btn" class="btn big duo">🌐 친구와 대전</button>
         </div>
         <div id="records">
           <h2>내 경기 기록</h2>
@@ -115,6 +115,33 @@
         </div>
       </section>
 
+      <!-- 온라인 대전 (초대 코드) -->
+      <section id="online" class="overlay hidden">
+        <h1>🌐 친구와 온라인 대전</h1>
+        <p class="sub">내 팀 <b id="ol-team"></b> · 첫 화면에서 고른 팀과 저장된 라인업으로 나가요</p>
+        <div class="ol-box">
+          <div class="ol-col">
+            <h2>방 만들기</h2>
+            <small class="muted">방장 = 홈(1루) · 초에 투구, 말에 타격</small>
+            <button id="ol-create" class="btn big">방 만들기</button>
+            <div id="ol-code-box" class="hidden">
+              <div>초대 코드 <b id="ol-code" class="ol-code"></b></div>
+              <button id="ol-copy" class="btn ghost small">🔗 초대 링크 복사</button>
+            </div>
+          </div>
+          <div class="ol-col">
+            <h2>코드로 참가</h2>
+            <small class="muted">참가자 = 원정(3루) · 초에 타격, 말에 투구</small>
+            <input id="ol-input" maxlength="4" placeholder="초대 코드 4자리" autocomplete="off" autocapitalize="characters" />
+            <button id="ol-join" class="btn big">참가</button>
+          </div>
+        </div>
+        <p id="ol-msg" class="ol-msg"></p>
+        <div class="row">
+          <button id="ol-back" class="btn ghost">← 처음 화면</button>
+          <button id="ol-start" class="btn big hidden">경기 시작</button>
+        </div>
+      </section>
       <!-- 경기 종료 -->
       <section id="end" class="overlay hidden">
         <h1 id="end-title"></h1>

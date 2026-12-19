@@ -1,5 +1,6 @@
 import { Sound } from './sound.js';
 import { saveGame, fetchRecent, dbEnabled, playerCode, setPlayerCode } from './db.js';
+import { Room, netEnabled, makeRoomCode, cleanCode } from './net.js';
 
 // ================= 기본 설정 =================
 const W = 400, HH = 240;
@@ -74,8 +75,12 @@ const S = {
 };
 
 const userBatting = () => S.half === 'bottom';
-const humanBats = () => userBatting() || !!S.twoP;
-const humanPitches = () => !userBatting() || !!S.twoP;
+const humanBats = () => userBatting() || !!S.online;
+const humanPitches = () => !userBatting() || !!S.online;
+// 이 기기에서 조작하는 쪽: 혼자 하기·방장은 홈팀(말 공격·초 투구), 온라인 참가자는 원정팀(초 공격·말 투구)
+const isGuest = () => S.online?.role === 'guest';
+const localBats = () => (isGuest() ? S.half === 'top' : userBatting());
+const localPitches = () => (isGuest() ? S.half === 'bottom' : !userBatting());
 const batKey = () => (S.half === 'top' ? 'opp' : 'my');
 const batTeam = () => (S.half === 'top' ? S.opp : S.my);
 const fieldTeam = () => (S.half === 'top' ? S.my : S.opp);
@@ -824,6 +829,11 @@ function curPitcher(k) {
 }
 // 0 = 쌩쌩, 1 = 완전히 지침 (투구 수가 체력의 60%를 넘으면 지치기 시작)
 function fatigue(pc) { return pc ? clamp((pc.n - 0.6 * pc.stam) / (0.5 * pc.stam), 0, 1) : 0; }
+// 선발 투수가 지치면 공이 손에서 빠져 타자 몸으로 가는 일이 잦아짐 (완전히 지치면 투구의 14%)
+function tiredSlip() {
+  const pc = curPitcher();
+  return !!pc && pc.role === '선발' && Math.random() < 0.14 * fatigue(pc);
+}
 function autoPitchChange() {
   const k = fieldKey(), pc = curPitcher();
   if (!pc) return false;
@@ -836,8 +846,9 @@ function autoPitchChange() {
   if (left && S.balls === 0 && S.strikes === 0 && fatigue(pc) >= 0.7) { startPitchChange(); return true; }
   return false;
 }
-function requestPitchChange() {
-  if (!(S.screen === 'play' && humanPitches()) || !S.staff) return;
+function requestPitchChange(remote = false) {
+  if (isGuest()) { if (S.screen === 'play' && localPitches()) netInput({ a: 'pchange' }); return; }
+  if (!(S.screen === 'play' && (remote ? !localPitches() : localPitches())) || !S.staff) return;
   if (!['between', 'aim'].includes(S.phase)) return;
   const k = fieldKey();
   if (S.pIdx[k] >= S.staff[k].length - 1) { showMsg('남은 불펜 투수가 없어요', '', { big: false, color: '#cfd3ff', dur: 1 }); return; }
@@ -851,7 +862,9 @@ function startPitchChange() {
   for (const r of S.runners) { r.rate = null; r.frozen = false; r.pos = r.target; r.base = r.target; r.lead = 0; }
   S.cpuStealPlan = false;
   S.closeHold = false;
-  S.pchg = { t: 0, k, side, team, D: dugP(side, DUG_T0 + 26, -3), M: { x: FPOS.P.x, y: FPOS.P.y }, said: false };
+  const D = dugP(side, DUG_T0 + 26, -3);
+  const C = { x: Math.round(lerp(HP.x, D.x, 0.45)), y: Math.round(lerp(HP.y + 8, D.y, 0.45)) }; // 포수 뒤쪽과 덕아웃 사이
+  S.pchg = { t: 0, k, side, team, D, C, M: { x: FPOS.P.x, y: FPOS.P.y }, said: false };
   showMsg('투수 교체', `${team.abbr} 투수 코치가 마운드로 올라갑니다`, { big: false, color: '#ffffff', dur: 1.6 });
   setPhase('pchange');
 }
@@ -869,11 +882,11 @@ function updatePitchChange(dt) {
   }
 }
 function pchgPos() {
-  const c = S.pchg, t = c.t, D = c.D, M = c.M;
+  const c = S.pchg, t = c.t, D = c.D, M = c.M, C = c.C || c.D;
   const L2 = (a, b, u) => ({ x: lerp(a.x, b.x, clamp(u, 0, 1)), y: lerp(a.y, b.y, clamp(u, 0, 1)) });
   const MC = { x: M.x - 7, y: M.y + 2 }, MN = { x: M.x + 7, y: M.y + 1 };
   return {
-    coach: { ...(t < 1.8 ? L2(D, MC, t / 1.8) : t < 3.4 ? MC : L2(MC, D, (t - 3.4) / 1.8)), run: t < 1.8 || (t > 3.4 && t < 5.2), ball: t < 3.0, show: t < 5.3 },
+    coach: { ...(t < 1.8 ? L2(C, MC, t / 1.8) : t < 3.4 ? MC : L2(MC, C, (t - 3.4) / 1.8)), run: t < 1.8 || (t > 3.4 && t < 5.2), ball: t < 3.0, show: t < 5.3 },
     old: { ...(t < 3.4 ? M : L2(M, D, (t - 3.4) / 2.0)), run: t > 3.4 && t < 5.4, show: t < 5.4 },
     neu: { ...(t < 3.2 ? L2(D, MN, (t - 1.2) / 2.0) : t < 3.6 ? MN : L2(MN, M, (t - 3.6) / 0.8)), run: (t > 1.2 && t < 3.2) || (t > 3.6 && t < 4.4), ball: t >= 3.0, show: t > 1.2 },
   };
@@ -942,7 +955,7 @@ function showMVP() {
     if (!best || sc > best.sc) best = { sc, pc };
   });
   if (!best) return;
-  const who = S.twoP ? (win === 'my' ? '1P ' : '2P ') : '';
+  const who = '';
   let line, detail;
   if (best.pc) {
     const pc = best.pc, ip = `${Math.floor(pc.outs / 3)}${pc.outs % 3 ? ` ${pc.outs % 3}/3` : ''}`;
@@ -1008,14 +1021,27 @@ function updateCam(dt) {
 // 홈런: 동료 4명이 덕아웃에서 나와 홈에서 맞아주며 방방 / 끝내기: 팀 전체가 몰려나와 물세례
 function pushCeleActors(actors) {
   if (S.hrCele) {
-    const c = S.hrCele, D = dugP(c.side, DUG_T0 + 26, -3);
-    const g = c.home ? 1 : clamp(((c.runner.pos || 0) - 2.4) / 1.3, 0, 1);
-    const offs = [[-12, -3], [12, -3], [-7, -11], [7, -11]];
-    offs.forEach(([ox, oy], i) => {
-      const x = lerp(D.x + i * 4, HP.x + ox, g), y = lerp(D.y, HP.y + oy, g) - (c.home ? Math.abs(Math.sin(S.time * 10 + i * 1.3)) * 3 : 0);
-      if (g > 0) actors.push({ y, draw: () => smallPlayer(x, y, c.team, { running: g < 1 }) });
-    });
-    if (c.home) { const y = HP.y - 5 - Math.abs(Math.sin(S.time * 9)) * 4; actors.push({ y: HP.y - 5, draw: () => smallPlayer(HP.x, y, c.team, { helmet: true }) }); }
+    const c = S.hrCele;
+    // 먼저 들어온 주자들: 홈 옆에서 손뼉 치며 기다리다가, 타자가 들어오면 같이 방방
+    const spots = [[-11, -3], [11, -3], [0, -12]];
+    const nHome = Math.min(3, (c.mates || 0) - S.runners.filter((r) => r.hrMate).length);
+    for (let i = 0; i < nHome; i++) {
+      const [ox, oy] = spots[i];
+      const x = HP.x + ox, y = HP.y + oy - (c.home ? Math.abs(Math.sin(S.time * 10 + i * 1.3)) * 4 : Math.sin(S.time * 6 + i) > 0.6 ? 1 : 0);
+      actors.push({ y: HP.y + oy, draw: () => {
+        smallPlayer(x, y, c.team, { helmet: true });
+        if (!c.home && Math.sin(S.time * 8 + i) > 0) R(Math.round(x) - 1, Math.round(y) - 13, 3, 2, '#ffffff'); // 손뼉
+      } });
+    }
+    // 홈런 타자: 솔로포면 혼자 크게 뛰며 하늘로 주먹, 주자가 있었으면 동료들과 함께
+    if (c.home) {
+      const solo = !c.mates;
+      const y = HP.y - 5 - Math.abs(Math.sin(S.time * (solo ? 7 : 9))) * (solo ? 6 : 4);
+      actors.push({ y: HP.y - 5, draw: () => {
+        smallPlayer(HP.x, y, c.team, { helmet: true });
+        if (solo) { R(HP.x + 3, Math.round(y) - 13, 1, 5, SKIN); R(HP.x + 2, Math.round(y) - 14, 3, 2, SKIN); } // 하늘로 주먹
+      } });
+    }
   }
   if (S.wo) {
     const w = S.wo, D = dugP(w.side, DUG_T0 + 26, -3), g = clamp(w.t / 1.1, 0, 1);
@@ -1027,6 +1053,315 @@ function pushCeleActors(actors) {
     const hy = HP.y - 10 - (w.t > 1.1 ? Math.abs(Math.sin(S.time * 8)) * 5 : 0);
     actors.push({ y: HP.y - 10, draw: () => smallPlayer(HP.x, hy, w.team, { helmet: true }) });
   }
+}
+
+// ================= 온라인 대전 (초대 코드) =================
+// 방장 기기가 경기를 진행하고 1초에 12번 화면 상태를 보냄. 참가자 기기는 그 상태를 부드럽게 이어 그리고,
+// 자기 차례의 입력(투구·스윙·번트·도루·투수 교체)만 방장에게 보냄. 타이밍 판정은 참가자 화면 기준.
+const NET_HZ = 12, INTERP_MS = 130, SILENT_MS = 3500, LOST_MS = 30000;
+const STATIC_KEYS = ['my', 'opp', 'roster', 'defense', 'stats'];
+const LOCAL_KEYS = ['fans', 'online', 'screen', 'particles', 'tourMatch', 'lvl', 'pitchType'];
+const FX = ['hit', 'mitt', 'swing', 'cheer', 'out', 'fanfare', 'charge', 'chant'];
+let room = null;
+const N = { role: null, code: '', peer: null, lastHeard: 0, pingAcc: 0, snapAcc: 0, staticAcc: 9, fxQ: [], snaps: [], offset: null,
+  inGame: false, pitchId: null, pitchT: 0, swungId: null, passId: null, sentPitchAt: 0, lastSwingAt: 0, bp: -1, ptype: null, ctlKey: '', helloT: 0 };
+
+// 방장이 내는 소리를 참가자 기기에서도 똑같이
+for (const m of FX) {
+  const orig = sfx[m].bind(sfx);
+  sfx[m] = (...a) => {
+    if (N.role === 'host' && room && N.inGame) N.fxQ.push({ m, a });
+    return orig(...a);
+  };
+}
+
+function netInput(o) { room?.send({ t: 'in', ...o }); }
+const peerSilent = () => !!N.peer && performance.now() - N.lastHeard > SILENT_MS;
+
+function openOnline() {
+  sfx.init();
+  for (const id of ['title', 'resume', 'end']) $(id).classList.add('hidden');
+  $('online').classList.remove('hidden');
+  $('ol-code-box').classList.add('hidden'); $('ol-start').classList.add('hidden');
+  $('ol-create').disabled = false; $('ol-join').disabled = false;
+  const t = myTeamFromUI();
+  $('ol-team').textContent = t.name;
+  $('ol-msg').textContent = netEnabled ? '' : '온라인 연결 설정이 없어요';
+}
+function olMsg(t) { $('ol-msg').textContent = t; }
+function netOpen(code, role) {
+  if (room) netLeave();
+  N.role = role; N.code = code; N.peer = null; N.lastHeard = performance.now(); N.inGame = false; N.fxQ = [];
+  room = new Room(code, onNetMsg, onNetState);
+  $('ol-create').disabled = true; $('ol-join').disabled = true;
+}
+function netCreate() {
+  if (!netEnabled) return;
+  netOpen(makeRoomCode(), 'host');
+  $('ol-code').textContent = N.code;
+  $('ol-code-box').classList.remove('hidden');
+  olMsg('연결 중…');
+}
+function netJoin() {
+  if (!netEnabled) return;
+  const code = cleanCode($('ol-input').value);
+  $('ol-input').value = code;
+  if (code.length !== 4) { olMsg('초대 코드 4자리를 넣어 주세요'); return; }
+  netOpen(code, 'guest');
+  N.helloT = 0;
+  olMsg(`${code} 방에 연결 중…`);
+}
+function netLeave() {
+  if (room) { room.send({ t: 'bye' }); const r = room; setTimeout(() => r.close(), 150); }
+  room = null; N.role = null; N.peer = null; N.inGame = false; N.snaps = []; N.offset = null;
+  S.online = null;
+}
+// 상대가 나갔거나 연결이 끊김 → 처음 화면 + 온라인 창에 안내
+function netLost(text) {
+  if (room) { room.close(); room = null; }
+  N.role = null; N.peer = null; N.inGame = false;
+  S.online = null;
+  goTitle();
+  openOnline();
+  olMsg(text);
+}
+function onNetState(st) {
+  if (st === 'joined') {
+    if (N.role === 'host') olMsg(N.peer ? '' : '친구를 기다리는 중… 코드나 링크를 알려 주세요');
+    if (N.role === 'guest' && !N.peer) sendHello();
+  } else if (st === 'lost' || st === 'error') {
+    if (S.online) netLost('연결이 끊겼어요'); else olMsg('연결에 실패했어요. 잠시 후 다시 해 주세요');
+  } else if (st === 'retry' && !S.online) olMsg('다시 연결하는 중…');
+}
+function sendHello() {
+  room?.send({ t: 'hello', team: myTeamFromUI(), lineup: myLineup });
+}
+
+// 상대가 보낸 팀·라인업은 그대로 믿지 않고 정리
+function cleanTeam(t) {
+  const hex = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+  const name = (typeof t?.name === 'string' ? t.name.trim().slice(0, 12) : '') || '친구 팀';
+  const base = TEAMS.find((x) => x.name === name);
+  return { name, abbr: base ? base.abbr : short2(name), main: hex(t?.main) ? t.main : '#1f7a8c', accent: hex(t?.accent) ? t.accent : '#ffffff' };
+}
+function cleanLineup(v) {
+  if (Array.isArray(v) && v.length === 9 && new Set(v.map((x) => x?.pos)).size === 9 && v.every((x) => POS.includes(x.pos) && Array.isArray(x.traits))) {
+    return v.map((x) => ({ pos: x.pos, traits: x.traits.filter((t) => TRAITS[t] && !(x.pos === 'DH' && t === 'def')).slice(0, MAX_TRAITS) }));
+  }
+  return DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] }));
+}
+// 두 팀이 같으면(또는 색이 같으면) 참가자 팀 색을 다른 팀 색으로 바꿔서 구분되게
+function peerTeam(my) {
+  const t = { ...N.peer.team };
+  if (t.name === my.name || t.main.toLowerCase() === my.main.toLowerCase()) {
+    const alt = TEAMS.find((x) => x.name !== my.name && x.main.toLowerCase() !== my.main.toLowerCase());
+    t.main = alt.main; t.accent = alt.accent;
+    if (t.name === my.name) { t.name = (t.name + ' 2').slice(0, 13); }
+  }
+  return t;
+}
+
+function onNetMsg(m) {
+  if (!m || typeof m.t !== 'string') return;
+  if (m.to && room && m.to !== room.id) return;
+  if (N.peer && m.from !== N.peer.id && m.t !== 'hello') return;
+  N.lastHeard = performance.now();
+  if (N.role === 'host') onHostMsg(m); else if (N.role === 'guest') onGuestMsg(m);
+}
+function onHostMsg(m) {
+  switch (m.t) {
+    case 'hello':
+      if (N.peer && N.peer.id !== m.from) { room.send({ t: 'full', to: m.from }); return; }
+      N.peer = { id: m.from, team: cleanTeam(m.team), lineup: cleanLineup(m.lineup) };
+      N.lastHeard = performance.now();
+      room.send({ t: 'welcome', to: m.from, team: myTeamFromUI() });
+      if (!S.online) { olMsg(`🙌 ${N.peer.team.name} 입장! 경기 시작을 누르세요`); $('ol-start').classList.remove('hidden'); }
+      break;
+    case 'in': if (S.online) onRemoteInput(m); break;
+    case 'bye':
+      if (S.online) netLost('상대가 나갔어요');
+      else { N.peer = null; $('ol-start').classList.add('hidden'); olMsg('친구가 나갔어요. 다시 기다리는 중…'); }
+      break;
+  }
+}
+function onRemoteInput(m) {
+  if (S.screen !== 'play') return;
+  const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+  switch (m.a) {
+    case 'pitch':
+      if (S.phase === 'aim' && !localPitches()) doPitch({ x: clamp(num(m.x, 200), 180, 220), y: clamp(num(m.y, 192), 175, 210) }, PITCH_NAMES[m.type] ? m.type : 'fast');
+      break;
+    case 'swing':
+      if (S.phase === 'pitch' && !localBats() && !S.swing && S.pitch && m.id === S.pitch.id) doSwing(clamp(num(m.diff, 0), -1, 1));
+      break;
+    case 'pass': if (S.pitch && m.id === S.pitch.id) S.pitch.passOk = true; break;
+    case 'bunt': toggleBunt(true); break;
+    case 'steal': requestSteal(true); break;
+    case 'pchange': requestPitchChange(true); break;
+  }
+}
+function onGuestMsg(m) {
+  switch (m.t) {
+    case 'welcome':
+      N.peer = { id: m.from };
+      olMsg(`✅ ${cleanTeam(m.team).name} 방에 들어왔어요! 방장이 경기를 시작하면 바로 시작돼요`);
+      break;
+    case 'full': netLost('이 방은 이미 두 명이 있어요'); break;
+    case 'start': guestStart(m); break;
+    case 'snap': if (S.online) onSnap(m); break;
+    case 'fx': if (S.online) (m.fx || []).forEach(playFx); break;
+    case 'end': if (S.online) guestEnd(m); break;
+    case 'bye': netLost(S.online ? '방장이 나갔어요' : '방장이 방을 닫았어요'); break;
+  }
+}
+
+// ---- 방장: 화면 상태 보내기
+const round2 = (k, v) => (v === undefined ? null : typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+function snapPayload(withStatic) {
+  const d = {};
+  for (const k of Object.keys(S)) if (!STATIC_KEYS.includes(k) && !LOCAL_KEYS.includes(k)) d[k] = S[k];
+  const o = { t: 'snap', ht: Math.round(performance.now()), d, p: S.particles.slice(-90) };
+  if (withStatic) { o.s = {}; for (const k of STATIC_KEYS) o.s[k] = S[k]; }
+  if (N.fxQ.length) { o.fx = N.fxQ; N.fxQ = []; }
+  return JSON.parse(JSON.stringify(o, round2));
+}
+function netTick(dt) {
+  N.pingAcc += dt;
+  const now = performance.now();
+  if (N.role === 'host' && S.online && S.screen === 'play') {
+    N.snapAcc += dt; N.staticAcc += dt;
+    if (N.snapAcc >= 1 / NET_HZ) {
+      N.snapAcc = 0;
+      const st = N.staticAcc >= 2; if (st) N.staticAcc = 0;
+      room.send(snapPayload(st)); N.pingAcc = 0;
+    }
+  } else if (N.role === 'host' && N.fxQ.length) { room.send({ t: 'fx', fx: N.fxQ }); N.fxQ = []; }
+  if (N.role === 'guest' && !N.peer && room?.joined) {
+    // 방장 대답이 올 때까지 2초마다 다시 인사, 10초 넘게 대답 없으면 방이 없는 것
+    N.helloT += dt;
+    if (N.helloT > 2 && Math.floor(N.helloT / 2) !== Math.floor((N.helloT - dt) / 2)) sendHello();
+    if (N.helloT > 10) { netLost(`${N.code} 방을 찾지 못했어요. 코드를 확인해 주세요`); return; }
+  }
+  if (N.pingAcc >= 2) { N.pingAcc = 0; room?.send({ t: 'ping' }); }
+  if (N.peer && now - N.lastHeard > LOST_MS) {
+    if (S.online || N.role === 'guest') netLost('상대와 연결이 끊겼어요');
+    else { N.peer = null; $('ol-start').classList.add('hidden'); olMsg('친구와 연결이 끊겼어요. 다시 기다리는 중…'); }
+  }
+}
+
+// ---- 참가자: 경기 시작·화면 받기·입력 보내기
+function guestStart(m) {
+  S.online = { role: 'guest' };
+  S.tourMatch = null; S.lvl = 0;
+  S.my = cleanTeam(m.my); S.opp = cleanTeam(m.opp); S.roster = m.roster;
+  S.line = { my: [], opp: [] }; S.score = { my: 0, opp: 0 }; S.particles = []; S.fielders = []; S.runners = []; S.msg = null;
+  S.screen = 'intro'; S.phase = 'attract';
+  N.snaps = []; N.offset = null; N.pitchId = null; N.swungId = null; N.ptype = 'fast'; N.ctlKey = '';
+  renderBackground(); genFans();
+  for (const t of [S.my, S.opp]) sfx.preloadChants(chantKey(t), !!teamPrefix(t) && PFX_ABBRS.includes(t.abbr));
+  try { $('intro-lu-away').innerHTML = lineupText(S.roster.opp); $('intro-lu-home').innerHTML = lineupText(S.roster.my); } catch (e) { /* 무시 */ }
+  $('intro-away').textContent = S.opp.name; $('intro-home').textContent = S.my.name;
+  $('intro-note').textContent = `🌐 온라인 대전 · 내 팀 ${S.opp.abbr} = 원정(3루) · 초: 내가 타격 / 말: 내가 투구`;
+  for (const id of ['title', 'online', 'end', 'lineup', 'resume', 'tour']) $(id).classList.add('hidden');
+  $('intro').classList.remove('hidden');
+  updateControls();
+}
+function onSnap(m) {
+  if (!m.d || typeof m.ht !== 'number') return;
+  if (m.s) for (const k of STATIC_KEYS) if (m.s[k]) S[k] = k === 'my' || k === 'opp' ? cleanTeam(m.s[k]) : m.s[k];
+  const lag = performance.now() - m.ht;
+  N.offset = N.offset == null ? lag : Math.min(N.offset + 0.02, lag); // 가장 빨리 온 것 기준(아주 천천히 풀어 줌)
+  if (N.snaps.length && m.ht <= N.snaps[N.snaps.length - 1].ht) return;
+  N.snaps.push(m); if (N.snaps.length > 8) N.snaps.shift();
+  if (Array.isArray(m.p)) S.particles = m.p;
+  if (Array.isArray(m.fx)) m.fx.forEach(playFx);
+  if (S.screen !== 'play') { S.screen = 'play'; $('intro').classList.add('hidden'); }
+}
+function playFx(f) {
+  if (!f || !FX.includes(f.m)) return;
+  if (f.m === 'swing' && performance.now() - N.lastSwingAt < 900) return; // 내가 휘두른 소리는 이미 냄
+  try { sfx[f.m](...(Array.isArray(f.a) ? f.a : [])); } catch (e) { /* 무시 */ }
+}
+// 숫자는 두 장면 사이를 이어 주고(위치·시간), 정수끼리나 크게 튄 값은 그대로
+function lerpDeep(a, b, u) {
+  if (typeof b === 'number') return typeof a === 'number' && !(Number.isInteger(a) && Number.isInteger(b)) && Math.abs(b - a) < 60 ? a + (b - a) * u : b;
+  if (Array.isArray(b)) return Array.isArray(a) && a.length === b.length ? b.map((x, i) => lerpDeep(a[i], x, u)) : b.map((x) => lerpDeep(x, x, 1));
+  if (b && typeof b === 'object') { const o = {}; const ok = a && typeof a === 'object' && !Array.isArray(a); for (const k in b) o[k] = lerpDeep(ok ? a[k] : b[k], b[k], u); return o; }
+  return b;
+}
+function guestUpdate(dt) {
+  const now = performance.now();
+  if (S.screen === 'play' && N.snaps.length) {
+    const ht = now - N.offset - INTERP_MS;
+    const sn = N.snaps;
+    let a = sn[sn.length - 1], b = a, u = 1;
+    if (ht <= sn[0].ht) { a = b = sn[0]; }
+    else for (let i = sn.length - 1; i > 0; i--) if (sn[i - 1].ht <= ht) { a = sn[i - 1]; b = sn[i]; u = clamp((ht - a.ht) / Math.max(1, b.ht - a.ht), 0, 1); break; }
+    const st = lerpDeep(a.d, b.d, u);
+    for (const k of Object.keys(st)) S[k] = st[k];
+    S.pitchType = N.ptype || 'fast';
+    // 내가 타자일 때: 공은 내 기기 시계로 움직임 → 내가 본 그대로 타이밍 판정
+    if (S.phase === 'pitch' && S.pitch) {
+      if (N.pitchId !== S.pitch.id) { N.pitchId = S.pitch.id; N.pitchT = S.pitch.t; } else N.pitchT += dt;
+      if (localBats()) {
+        S.pitch.t = Math.max(S.pitch.t, N.pitchT); S.ballNow = ballPos(S.pitch);
+        if (N.swungId !== S.pitch.id && N.passId !== S.pitch.id && !S.bunt && S.pitch.t >= S.pitch.dur + 0.1) { N.passId = S.pitch.id; netInput({ a: 'pass', id: S.pitch.id }); }
+      }
+    }
+    if (now - N.lastSwingAt < 900) S.batterP = N.bp;
+    const key = [S.phase, S.half, S.bunt, S.stealReq, !!S.steal, S.pIdx?.my, S.pIdx?.opp].join('|');
+    if (key !== N.ctlKey) { N.ctlKey = key; updateControls(); }
+  }
+  if (N.bp >= 0) { N.bp += dt / (N.bp < 0.5 ? LEAD * 2 : 0.4); if (N.bp >= 1.6) N.bp = -1; }
+  S.time += S.screen === 'play' ? 0 : dt;
+  for (const p of S.particles) {
+    if (p.delay > 0) { p.delay -= dt; continue; }
+    p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+  }
+  S.particles = S.particles.filter((p) => p.life > 0);
+  if (S.msg && S.screen !== 'play') { S.msg.t += dt; if (S.msg.t > S.msg.dur) S.msg = null; }
+  sfx.setCrowd(Math.max(S.ex.L, S.ex.R) / 1.6);
+}
+function guestAction() {
+  const now = performance.now();
+  if (S.phase === 'aim' && localPitches()) {
+    if (now - N.sentPitchAt < 1500) return;
+    N.sentPitchAt = now;
+    const a = aimPos();
+    netInput({ a: 'pitch', type: S.pitchType, x: Math.round(a.x * 100) / 100, y: Math.round(a.y * 100) / 100 });
+  } else if (S.phase === 'pitch' && localBats() && S.pitch && N.swungId !== S.pitch.id && N.passId !== S.pitch.id && !S.swing) {
+    N.swungId = S.pitch.id;
+    netInput({ a: 'swing', id: S.pitch.id, diff: Math.round((S.pitch.t + LEAD - S.pitch.dur) * 1000) / 1000 });
+    N.bp = 0; N.lastSwingAt = now; sfx.swing();
+  }
+}
+function guestEnd(m) {
+  for (const k of ['score', 'line', 'stats', 'staff', 'pIdx', 'roster']) if (m[k]) S[k] = m[k];
+  S.screen = 'end'; N.snaps = [];
+  updateControls();
+  const { my, opp } = S.score;
+  const result = opp > my ? 'win' : opp < my ? 'lose' : 'draw'; // 참가자 = 원정팀(opp)
+  $('end-title').textContent = { win: '🏆 승리!', lose: '패배…', draw: '무승부' }[result];
+  showMVP();
+  endButtons();
+  $('end-score').textContent = `${S.opp.name} ${opp} : ${my} ${S.my.name}`;
+  $('end-save').textContent = '방장이 「한 판 더」를 누르면 바로 다시 시작해요';
+  $('end').classList.remove('hidden');
+  if (result === 'win') { fireworks(200, 60); sfx.fanfare(); }
+}
+function endButtons() {
+  const on = !!S.online;
+  $('again-btn').textContent = on ? '한 판 더 (같은 친구와)' : '새 상대와 다시';
+  $('menu-btn').textContent = on ? '나가기' : '팀 다시 고르기';
+  if (on) { $('again-btn').classList.toggle('hidden', isGuest()); $('tour-try-btn').classList.add('hidden'); $('tour-next-btn').classList.add('hidden'); }
+}
+// 상대 연결이 잠깐 끊겼을 때 화면 안내
+function drawNetWait() {
+  if (!(S.online && S.screen === 'play')) return;
+  const silent = isGuest() ? performance.now() - N.lastHeard > SILENT_MS : peerSilent();
+  if (!silent) return;
+  R(110, 106, 180, 26, 'rgba(10,10,20,0.85)');
+  txt('📶 상대 연결을 기다리는 중…', 200, 113, { size: 12, font: 'Galmuri9', color: '#ffd23f', outline: false });
 }
 
 function startGame() {
@@ -1055,7 +1390,7 @@ function startHalf() {
   S.batterVisible = true; S.batterP = -1;
   for (const f of S.fielders) { f.x = f.home.x; f.y = f.home.y; f.target = null; }
   const label = `${S.inning}회${S.half === 'top' ? '초' : '말'}`;
-  showMsg(label, S.twoP ? `${batTeam().abbr} 공격 · ${fieldTeam().abbr} 투구` : userBatting() ? '공격! 공이 오면 타이밍 맞춰 스윙' : '수비! 구종 고르고 클릭해서 투구', { dur: 2 });
+  showMsg(label, S.online ? `${batTeam().abbr} 공격 · ${fieldTeam().abbr} 투구` : userBatting() ? '공격! 공이 오면 타이밍 맞춰 스윙' : '수비! 구종 고르고 클릭해서 투구', { dur: 2 });
   S.ex[sideOf(batKey())] += 0.5;
   sfx.charge();
   setPhase('between', 2.6);
@@ -1098,6 +1433,7 @@ function makePitch(type, to, hbp = false) {
   const dur = base.dur - (type === 'fast' ? (speed - 138) * 0.005 : 0) + 0.08 * f;
   if (pc) pc.n++;
   S.pitch = { type, speed, dur, to, from: { ...REL }, brk: hbp ? 0 : spec.brk, drop: hbp ? 0 : spec.drop, late: !!spec.late && !hbp, t: 0, inZone: !hbp && inZone(to), hbp };
+  S.pitchId = (S.pitchId || 0) + 1; S.pitch.id = S.pitchId;
   S.swing = null;
   S.ball = null;
   S.info = humanBats() ? '...' : `${PITCH_NAMES[type]} ${speed}km`;
@@ -1116,7 +1452,8 @@ function cpuPitch() {
     else if (s < 0.7) { tx = rand(208, 213); ty = rand(185, 200); }
     else { tx = rand(194, 206); ty = Math.random() < 0.5 ? rand(179, 184) : rand(201, 205); }
   }
-  if (Math.random() < 0.02 + 0.03 * tired) makePitch('fast', { x: rand(184, 189), y: rand(188, 197) }, true);
+  const slip = tiredSlip();
+  if (slip || Math.random() < 0.02 + 0.03 * tired) { makePitch('fast', { x: rand(184, 189), y: rand(188, 197) }, true); S.pitch.slip = slip; }
   else makePitch(type, { x: tx, y: ty });
   // 내가 요청한 도루는 투구 동작과 함께 스타트
   if (S.stealReq) { S.stealReq = false; const c = stealCandidate(); if (c) beginSteal(c); updateControls(); }
@@ -1199,30 +1536,34 @@ function ballPos(p) {
 function userAction() {
   sfx.init();
   if (S.screen !== 'play') return;
-  if (S.phase === 'aim') {
-    const a = aimPos();
-    const hbp = a.x < HBP_X;
-    makePitch(S.pitchType, hbp ? { x: Math.min(a.x, 189), y: a.y } : { x: a.x, y: a.y }, hbp);
-    if (S.twoP) {
-      // 2인 대전: 타자도 사람. 타자가 미리 요청한 도루는 투구와 함께 스타트
-      S.cpuSwing = null;
-      if (S.stealReq) { S.stealReq = false; const c = stealCandidate(); if (c) beginSteal(c); updateControls(); }
-    } else {
-      S.cpuSwing = cpuDecide(S.pitch);
-      // 상대 주자의 도루 시도
-      const c = stealCandidate();
-      if (c && S.cpuStealPlan && !S.cpuSwing?.bunt) beginSteal(c);
-    }
-    S.cpuStealPlan = false;
-  } else if (S.phase === 'pitch' && humanBats() && !S.swing) {
-    S.bunt = false;
-    const p = S.pitch;
-    const contactAt = p.t + LEAD;
-    const diff = contactAt - p.dur;
-    S.swing = { contactAt, diff, res: p.hbp ? { kind: 'miss' } : userContact(diff, p.inZone, p), done: false };
-    S.batterP = 0;
-    sfx.swing();
+  if (isGuest()) return guestAction();
+  if (S.phase === 'aim' && localPitches()) doPitch(aimPos(), S.pitchType);
+  else if (S.phase === 'pitch' && localBats() && !S.swing) doSwing(S.pitch.t + LEAD - S.pitch.dur);
+}
+function doPitch(a0, type) {
+  let a = a0, hbp = a.x < HBP_X, slip = false;
+  if (!hbp && tiredSlip()) { hbp = true; slip = true; a = { x: rand(185, 189), y: a.y }; }
+  makePitch(type, hbp ? { x: Math.min(a.x, 189), y: a.y } : { x: a.x, y: a.y }, hbp);
+  S.pitch.slip = slip;
+  if (S.online) {
+    // 온라인: 타자도 사람. 타자가 미리 요청한 도루는 투구와 함께 스타트
+    S.cpuSwing = null;
+    if (S.stealReq) { S.stealReq = false; const c = stealCandidate(); if (c) beginSteal(c); updateControls(); }
+  } else {
+    S.cpuSwing = cpuDecide(S.pitch);
+    // 상대 주자의 도루 시도
+    const c = stealCandidate();
+    if (c && S.cpuStealPlan && !S.cpuSwing?.bunt) beginSteal(c);
   }
+  S.cpuStealPlan = false;
+}
+// diff: 배트가 공에 닿는 순간 - 공이 홈에 오는 순간 (음수면 빠름)
+function doSwing(diff) {
+  S.bunt = false;
+  const p = S.pitch;
+  S.swing = { contactAt: p.dur + diff, diff, res: p.hbp ? { kind: 'miss' } : userContact(diff, p.inZone, p), done: false };
+  S.batterP = 0;
+  sfx.swing();
 }
 
 // --- 타구 비행
@@ -1576,10 +1917,12 @@ function onFlightLanded() {
     excite(bs, 1.6, '홈런!!!');
     showMsg('홈런!!', `${team.abbr}의 대포!`, { dur: 2.2, color: '#ff5d8f' });
     S.ball = null;
+    S.runners.forEach((r) => (r.hrMate = true)); // 홈런 전에 루에 있던 주자들 → 먼저 들어와 홈에서 기다림
+    const mates = S.runners.length;
     advance(n, team);
     queueChant(bs, 'hr', 1.3);
-    // 홈런 타자가 베이스를 도는 동안 카메라가 따라가고, 홈에서 동료들이 맞아줌
-    S.hrCele = { runner: S.runners[S.runners.length - 1], side: bs, team, home: false, greet: 0 };
+    // 홈런 타자가 베이스를 도는 동안 카메라가 따라가고, 홈에 들어오면 세리머니
+    S.hrCele = { runner: S.runners[S.runners.length - 1], mates, side: bs, team, home: false, greet: 0 };
   } else {
     excite(bs, 0.6 + n * 0.25, names[k]);
     queueChant(bs, 'hit', 0.6);
@@ -2067,14 +2410,16 @@ function buntResult(p) {
   if (Math.random() < 0.28) return { kind: 'FOUL', a: (Math.random() < 0.5 ? -1 : 1) * 1.2, bunt: true };
   return { kind: 'BUNT', a: rand(-0.75, 0.75), bunt: true };
 }
-function toggleBunt() {
-  if (!(S.screen === 'play' && humanBats())) return;
+function toggleBunt(remote = false) {
+  if (isGuest()) { if (S.screen === 'play' && localBats()) netInput({ a: 'bunt' }); return; }
+  if (!(S.screen === 'play' && (remote ? !localBats() : localBats()))) return;
   if (!['between', 'windup', 'pitch'].includes(S.phase) || S.swing) return;
   S.bunt = !S.bunt;
   updateControls();
 }
-function requestSteal() {
-  if (!(S.screen === 'play' && humanBats())) return;
+function requestSteal(remote = false) {
+  if (isGuest()) { if (S.screen === 'play' && localBats()) netInput({ a: 'steal' }); return; }
+  if (!(S.screen === 'play' && (remote ? !localBats() : localBats()))) return;
   if (!['between', 'windup'].includes(S.phase) || S.steal) return;
   const c = stealCandidate();
   if (!c) { showMsg('도루할 주자가 없어요', '', { big: false, color: '#cfd3ff', dur: 0.9 }); return; }
@@ -2104,7 +2449,7 @@ function resolveCount(kind) {
     S.paDone = true; S.paWalk = true;
     S.hbpCount = (S.hbpCount || 0) + 1;
     if (S.hbpCount >= 2) S.brawlPending = true;
-    showMsg('몸에 맞는 공!', S.hbpCount >= 2 ? `오늘만 벌써 ${S.hbpCount}번째 데드볼!` : '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
+    showMsg('몸에 맞는 공!', S.hbpCount >= 2 ? `오늘만 벌써 ${S.hbpCount}번째 데드볼!` : p && p.slip ? '지친 선발의 공이 손에서 빠졌다!' : '데드볼 · 1루로 걸어갑니다', { color: '#ff9f1c', dur: 1.8 });
     excite(sideOf(batKey()), 0.7, '괜찮아?!');
     walk(batTeam());
     S.batterVisible = false;
@@ -2325,6 +2670,10 @@ function update(dt) {
     case 'pitch': {
       const p = S.pitch;
       p.t += dt;
+      if (S.online && !localBats() && !S.swing && !p.passOk && !p.hbp && p.t > p.dur - 0.012) {
+        p.hold = (p.hold || 0) + dt;
+        if (p.hold < 2) p.t = p.dur - 0.012; else p.passOk = true;
+      }
       if (S.steal) moveRunners(dt);
       // 번트 자세면 공이 오는 순간 자동으로 갖다 댐
       if (humanBats() && S.bunt && !S.swing && p.t >= p.dur - 0.02) S.swing = { contactAt: p.t, diff: 0, res: p.hbp ? { kind: 'miss', bunt: true } : buntResult(p), done: false, bunt: true };
@@ -2372,7 +2721,7 @@ function update(dt) {
     case 'running': {
       const moving = moveRunners(dt);
       if (S.hrCele) { if (!S.runners.includes(S.hrCele.runner)) S.hrCele.home = true; if (S.hrCele.home) S.hrCele.greet += dt; }
-      if (!moving && !S.post && S.pt > 0.8 && !(S.hrCele && S.hrCele.greet < 2)) { if (S.brawlPending) startBrawl(); else afterPlay(); }
+      if (!moving && !S.post && S.pt > 0.8 && !(S.hrCele && S.hrCele.greet < (S.hrCele.mates ? 2.2 : 1.7))) { if (S.brawlPending) startBrawl(); else afterPlay(); }
       break;
     }
     case 'brawl':
@@ -2533,7 +2882,7 @@ function renderClose() {
   }
 
   // 조준점
-  if (S.phase === 'aim') {
+  if (S.phase === 'aim' && localPitches()) {
     const a = mapZ(aimPos());
     const c = inZone(aimPos()) ? '#ffd23f' : '#ff5d5d';
     R(a.x - 12, a.y - 1, 8, 2, c); R(a.x + 5, a.y - 1, 8, 2, c);
@@ -2576,6 +2925,7 @@ function render() {
   drawHUD();
   if (S.var) drawVAR(); else if (S.cs) drawCaught(); else drawMsg();
   if (S.cut > 0) { G.fillStyle = `rgba(0,0,0,${Math.min(1, S.cut / 0.12)})`; G.fillRect(0, 0, W, HH); }
+  drawNetWait();
 }
 
 function renderWide() {
@@ -2630,7 +2980,7 @@ function renderWide() {
   if (S.batterVisible) drawBatter(batT);
   if (!S.brawl) { drawCatcher(fieldT); drawUmpire(); }
 
-  if (S.phase === 'aim') {
+  if (S.phase === 'aim' && localPitches()) {
     const a = aimPos();
     const ok = inZone(a);
     const c = ok ? '#ffd23f' : '#ff5d5d';
@@ -2709,8 +3059,8 @@ function drawHUD() {
   drawPitcherHUD();
   // 오른쪽: 상황 안내
   R(W - 79, 3, 76, 38, 'rgba(12,12,20,0.85)');
-  txt(S.twoP ? `⚾ ${batTeam().abbr} 공격` : userBatting() ? '⚾ 공격' : '🧤 수비', W - 41, 5, { size: 10, font: 'Galmuri9', color: userBatting() ? '#ff8c8c' : '#9ad1ff', outline: false });
-  const line2 = S.phase === 'aim' ? `구종: ${PITCH_NAMES[S.pitchType]}` : S.info;
+  txt(localBats() ? '⚾ 공격' : '🧤 수비', W - 41, 5, { size: 10, font: 'Galmuri9', color: localBats() ? '#ff8c8c' : '#9ad1ff', outline: false });
+  const line2 = S.phase === 'aim' ? (localPitches() ? `구종: ${PITCH_NAMES[S.pitchType]}` : '투수 준비 중…') : S.info;
   txt(line2 || '', W - 41, 17, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false });
   const hint = S.phase === 'aim' ? '클릭=투구' : humanBats() ? (S.bunt ? '번트 자세!' : S.stealReq || S.steal ? '도루 준비!' : 'B번트 S도루') : '';
   txt(hint, W - 41, 29, { size: 10, font: 'Galmuri9', color: '#a5a9c9', outline: false });
@@ -2907,15 +3257,17 @@ function beginMatch(keepTeam) {
   if (S.tourMatch) {
     const me = tourMe(), m = S.tourMatch;
     S.my = { ...T.teams[me] }; S.opp = { ...T.teams[m.a === me ? m.b : m.a] };
-  } else { S.lvl = 0; S.opp = oppTeamFromUI(S.my, true); }
+  } else if (S.online && N.peer) { S.lvl = 0; S.opp = peerTeam(S.my); }
+  else { S.lvl = 0; S.opp = oppTeamFromUI(S.my, true); }
   $('intro-note').textContent = S.tourMatch
     ? `🏆 토너먼트 ${ROUND_NAMES[T.rounds.length - 1]} · 5이닝(동점이면 연장) · 난이도 ${'★'.repeat(S.lvl + 1)}`
-    : S.twoP ? `👥 2인 대전 · 초: 1P(${S.my.abbr}) 투구 · 2P(${S.opp.abbr}) 타격 / 말: 반대 · 한 기기에서 번갈아`
+    : S.online ? `🌐 온라인 대전 · 내 팀 ${S.my.abbr} = 홈(1루) · 초: 내가 투구 / 말: 내가 타격`
     : '5이닝 경기 · 초: 내가 투구 / 말: 내가 타격';
-  S.roster = { my: makeRoster(myLineup), opp: makeRoster(randomLineup()) };
+  S.roster = { my: makeRoster(myLineup), opp: makeRoster(S.online && N.peer ? N.peer.lineup : randomLineup()) };
+  if (S.online) { N.inGame = true; N.snapAcc = 0; N.staticAcc = 9; room?.send({ t: 'start', my: S.my, opp: S.opp, roster: S.roster }); }
   $('intro-lu-away').innerHTML = lineupText(S.roster.opp); $('intro-lu-home').innerHTML = lineupText(S.roster.my);
   renderBackground(); genFans();
-  $('title').classList.add('hidden'); $('end').classList.add('hidden'); $('lineup').classList.add('hidden');
+  $('title').classList.add('hidden'); $('end').classList.add('hidden'); $('lineup').classList.add('hidden'); $('online').classList.add('hidden');
   $('intro-away').textContent = S.opp.name; $('intro-home').textContent = S.my.name;
   $('intro').classList.remove('hidden');
   S.screen = 'intro';
@@ -2937,9 +3289,12 @@ async function finishGame() {
   const { my, opp } = S.score;
   const result = my > opp ? 'win' : my < opp ? 'lose' : 'draw';
   $('end-title').textContent = { win: '🏆 승리!', lose: '패배…', draw: '무승부' }[result];
-  if (S.twoP) $('end-title').textContent = result === 'draw' ? '무승부' : `🏆 ${result === 'win' ? '1P ' + S.my.name : '2P ' + S.opp.name} 승리!`;
+  if (S.online) {
+    N.inGame = false;
+    room?.send({ t: 'end', score: S.score, line: S.line, stats: S.stats, staff: S.staff, pIdx: S.pIdx, roster: S.roster });
+  }
   showMVP();
-  if (!S.twoP) addCareer(result);
+  if (!S.online) addCareer(result);
   const inTour = !!S.tourMatch;
   if (inTour) {
     const roundName = ROUND_NAMES[T.rounds.length - 1];
@@ -2950,12 +3305,13 @@ async function finishGame() {
   $('tour-next-btn').classList.toggle('hidden', !inTour);
   $('again-btn').classList.toggle('hidden', inTour);
   $('tour-try-btn').classList.toggle('hidden', inTour);
+  endButtons();
   $('end-score').textContent = `${S.my.name} ${my} : ${opp} ${S.opp.name}`;
   $('end').classList.remove('hidden');
   if (result === 'win') { excite('R', 1.6, '우승이다!!'); fireworks(200, 60); sfx.fanfare(); }
-  else if (result === 'lose') { excite('L', 1.6, '이겼다!!'); if (S.twoP) { fireworks(200, 60); sfx.fanfare(); } }
+  else if (result === 'lose') excite('L', 1.6, '이겼다!!');
   const save = $('end-save');
-  if (S.twoP) { save.textContent = '2인 대전은 기록에 저장하지 않아요'; return; }
+  if (S.online) { save.textContent = '온라인 대전은 기록에 저장하지 않아요'; return; }
   if (!dbEnabled) { save.textContent = '(기록 저장소 미설정)'; return; }
   save.textContent = '기록 저장 중…';
   try {
@@ -2970,12 +3326,12 @@ async function finishGame() {
 // 투구 직전마다 이닝·점수·아웃·볼카운트·주자·타순·라인업을 저장. 다시 들어오면 그 투구 직전부터 이어서.
 const LIVE_KEY = 'pb_live';
 function saveLive() {
-  if (S.screen !== 'play' || S.brawl || S.pchg) return;
+  if (S.screen !== 'play' || S.brawl || S.pchg || S.online) return;
   const L = {
     v: 1, at: Date.now(), tour: !!S.tourMatch, lvl: S.lvl || 0,
     my: S.my, opp: S.opp, inning: S.inning, half: S.half, outs: S.outs, balls: S.balls, strikes: S.strikes,
     score: S.score, line: S.line, order: S.order, roster: S.roster, defense: S.defense, hbpCount: S.hbpCount || 0,
-    staff: S.staff, pIdx: S.pIdx, stats: S.stats, twoP: !!S.twoP,
+    staff: S.staff, pIdx: S.pIdx, stats: S.stats,
     runners: S.runners.map((r) => ({ base: r.base, spd: r.spd, k: r.team === S.my ? 'my' : 'opp' })),
   };
   try { localStorage.setItem(LIVE_KEY, JSON.stringify(L)); } catch (e) { /* 저장 불가 환경 */ }
@@ -3004,7 +3360,7 @@ function resumeLive(L) {
   S.history = []; S.pendingEnd = false; S.particles = []; S.bubbles = [];
   S.roster = L.roster; S.order = { ...L.order }; S.paDone = false; S.defense = L.defense;
   S.staff = L.staff || { my: makeStaff(), opp: makeStaff() }; S.pIdx = L.pIdx || { my: 0, opp: 0 };
-  S.stats = L.stats || newStats(); S.twoP = !!L.twoP; S.paWalk = false; S.hrCele = null; S.wo = null; S.pchg = null;
+  S.stats = L.stats || newStats(); S.online = null; S.paWalk = false; S.hrCele = null; S.wo = null; S.pchg = null;
   renderBackground(); genFans();
   makeFielders();
   S.screen = 'play';
@@ -3165,7 +3521,7 @@ function showTourBoard() {
   $('tour-play').textContent = mm ? '다음 경기 ▶' : '새 토너먼트';
 }
 function tourPlayNext() {
-  S.twoP = false;
+  S.online = null;
   const mm = tourMyMatch();
   if (!mm) { tourClear(); return openTourSetup(); }
   const me = tourMe();
@@ -3190,8 +3546,9 @@ function tourRecord(myScore, oppScore) {
 }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function goTitle() {
+  if (room) netLeave();
   S.tourMatch = null; S.lvl = 0;
-  for (const id of ['end', 'tour', 'resume', 'lineup']) $(id).classList.add('hidden');
+  for (const id of ['end', 'tour', 'resume', 'lineup', 'online', 'intro']) $(id).classList.add('hidden');
   $('title').classList.remove('hidden');
   S.screen = 'attract'; S.fielders = []; S.runners = []; S.msg = null; setDecor(); loadRecords(); updateControls();
   updateTourBtn(); showCareer();
@@ -3223,26 +3580,24 @@ function askResume() {
 }
 
 function updateControls() {
-  const pitching = S.screen === 'play' && humanPitches();
+  const pitching = S.screen === 'play' && localPitches();
   $('pitch-pick').classList.toggle('hidden', !pitching);
-  $('bat-pick').classList.toggle('hidden', !(S.screen === 'play' && humanBats()));
+  $('bat-pick').classList.toggle('hidden', !(S.screen === 'play' && localBats()));
   const canChange = S.screen === 'play' && pitching && S.staff && S.pIdx[fieldKey()] < S.staff[fieldKey()].length - 1;
   $('pchange-btn').classList.toggle('hidden', !canChange);
-  document.body.classList.toggle('duo', S.screen === 'play' && !!S.twoP);
   $('bunt-btn').classList.toggle('active', !!S.bunt);
   $('steal-btn').classList.toggle('active', !!(S.stealReq || S.steal));
   document.querySelectorAll('.pitch').forEach((b) => b.classList.toggle('active', b.dataset.type === S.pitchType));
   $('help').textContent = S.screen !== 'play' ? '팀을 고르고 경기를 시작하세요'
-    : S.twoP ? '투수: 1~5 구종·탭=투구 / 타자: 공 오면 탭=스윙'
-    : userBatting() ? '스페이스/클릭=스윙 · B=번트 자세 · S=도루'
+    : localBats() ? '스페이스/클릭=스윙 · B=번트 자세 · S=도루'
       : '1~5로 구종 선택 → 조준점이 존 안에 있을 때 클릭!';
 }
 
-function setPitchType(t) { S.pitchType = t; updateControls(); }
+function setPitchType(t) { S.pitchType = t; N.ptype = t; updateControls(); }
 
 // ================= 입력 & 루프 =================
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && e.target.id === 'code-input') $('code-use').click(); else if (e.key === 'Enter' && !$('title').classList.contains('hidden')) $('start-btn').click(); return; }
+  if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && e.target.id === 'ol-input') $('ol-join').click(); else if (e.key === 'Enter' && e.target.id === 'code-input') $('code-use').click(); else if (e.key === 'Enter' && !$('title').classList.contains('hidden')) $('start-btn').click(); return; }
   if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); userAction(); }
   if (e.key === '1') setPitchType('fast');
   if (e.key === '2') setPitchType('curve');
@@ -3258,15 +3613,24 @@ document.querySelectorAll('.pitch').forEach((b) => b.addEventListener('click', (
 $('bunt-btn').onclick = (e) => { e.currentTarget.blur(); toggleBunt(); };
 $('steal-btn').onclick = (e) => { e.currentTarget.blur(); requestSteal(); };
 $('pchange-btn').onclick = (e) => { e.currentTarget.blur(); requestPitchChange(); };
-$('start-btn').onclick = () => { S.twoP = false; openLineup(); };
-$('duo-btn').onclick = () => { S.twoP = true; openLineup(); };
+$('start-btn').onclick = () => { S.online = null; openLineup(); };
+$('online-btn').onclick = () => openOnline();
+$('ol-create').onclick = () => netCreate();
+$('ol-join').onclick = () => netJoin();
+$('ol-start').onclick = () => { if (N.role === 'host' && N.peer) { S.online = { role: 'host' }; S.tourMatch = null; beginMatch(false); } };
+$('ol-copy').onclick = async () => {
+  const url = `${location.origin}${location.pathname}?join=${N.code}`;
+  try { await navigator.clipboard.writeText(url); $('ol-copy').textContent = '✅ 복사됨'; } catch (e) { prompt('이 링크를 친구에게 보내세요', url); }
+  setTimeout(() => ($('ol-copy').textContent = '🔗 초대 링크 복사'), 1500);
+};
+$('ol-back').onclick = () => goTitle();
 $('lineup-go').onclick = () => beginMatch(true);
 $('lineup-back').onclick = () => { $('lineup').classList.add('hidden'); if (S.tourMatch) { S.tourMatch = null; showTourBoard(); } else $('title').classList.remove('hidden'); };
 $('lineup-default').onclick = () => { myLineup = DEFAULT_LINEUP.map((x) => ({ pos: x.pos, traits: [...x.traits] })); saveLineup(myLineup); buildLineupUI(); };
 $('lineup-random').onclick = () => { myLineup = randomLineup(); saveLineup(myLineup); buildLineupUI(); };
-$('again-btn').onclick = () => { S.tourMatch = null; beginMatch(true); };
+$('again-btn').onclick = () => { if (isGuest()) return; S.tourMatch = null; beginMatch(true); };
 $('menu-btn').onclick = () => goTitle();
-$('tour-btn').onclick = () => (S.twoP = false) || (T && T.champion === null ? showTourBoard() : openTourSetup());
+$('tour-btn').onclick = () => (S.online = null) || (T && T.champion === null ? showTourBoard() : openTourSetup());
 $('tour-try-btn').onclick = () => { if (T && T.champion === null) showTourBoard(); else { goTitle(); openTourSetup(); } };
 $('tour-next-btn').onclick = () => { S.screen = 'attract'; S.fielders = []; S.runners = []; S.msg = null; updateControls(); showTourBoard(); };
 $('tour-back').onclick = () => goTitle();
@@ -3322,8 +3686,10 @@ let last = performance.now();
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 0.05);
   last = now;
-  update(dt);
+  if (isGuest()) guestUpdate(dt);
+  else if (!(S.online && S.screen === 'play' && peerSilent())) update(dt);
   render();
+  if (room) netTick(dt);
   requestAnimationFrame(frame);
 }
 
@@ -3338,7 +3704,9 @@ loadRecords();
 showCareer();
 T = tourLoad();
 updateTourBtn();
-askResume();
+const joinCode = cleanCode(new URLSearchParams(location.search).get('join'));
+if (joinCode.length === 4) { history.replaceState(null, '', location.pathname); openOnline(); $('ol-input').value = joinCode; }
+else askResume();
 document.fonts?.load('12px Galmuri11').catch(() => {});
 requestAnimationFrame(frame);
 
