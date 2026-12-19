@@ -1380,11 +1380,13 @@ function drawCaught() {
   const team = c.team, fieldT = fieldTeam();
   // 주자: 왼쪽에서 미끄러져 들어옴
   const rx = lerp(110, bx - 10, Math.min(1, t / 0.35));
-  drawBigSlider(rx + 10, by + 3, team, 2, t < 0.5);
+  G.save(); G.beginPath(); G.rect(60, 38, 280, 152); G.clip();
+  drawBigSlider(rx + 14, by + 4, team, 3, t < 0.5);
   // 수비수: 태그 → 공 들어 보이기 (4배 확대)
-  drawBigTagger(bx + 8, by - 6 - Math.max(0, Math.min(1, (t - 0.9) / 0.2)) * 4, fieldT, true, 2);
+  drawBigTagger(bx + 12, by - 3 - Math.max(0, Math.min(1, (t - 0.9) / 0.2)) * 4, fieldT, true, 3);
+  G.restore();
   // 심판: 주먹 들어 아웃 콜 (3배)
-  if (t > 0.55) bigSprite(() => drawBaseUmp(12, 21, 'out', t - 0.55), 0, 0, 24, 24, 300 - 36, by - 63 - 8, 3);
+  if (t > 0.55) bigSprite(() => drawBaseUmp(12, 21, 'out', t - 0.55), 0, 0, 24, 24, 312 - 36, by - 63 - 8, 3);
   if (t > 0.3 && t < 0.5) txt('탁!', bx + 2, by - 40, { size: 16, color: '#ffffff', thick: 2 });
   R(60, 38, 280, 16, 'rgba(0,0,0,0.6)');
   txt(`◆ ${c.by === 'P' ? '투수 견제' : '포수 도루 저지'} · ${c.base}루${c.var ? ' · VAR 판독' : ''}`, 200, 41, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
@@ -1396,81 +1398,126 @@ function drawCaught() {
 }
 
 
-// ---- 리플레이(VAR·도루 저지 클로즈업)용 큰 사람 그림: 부위별로 색을 나누고 검은 테두리를 둘러 손·발·머리가 구분되게
-const PANTS = '#eeeeee', SHOE = '#151515', LINE = '#14141c';
-function figure(ox, oy, u, parts) {
+// ---- 리플레이(VAR·도루 저지 클로즈업)용 도트 스프라이트: 한 글자 = 한 칸. 검은 테두리로 머리·팔·손·다리·신발을 또렷하게
+// K 테두리, S 피부, R 입, M 팀색, A 포인트색, L 벨트, W 바지, B 신발, G/g 글러브, o 공
+const SPR = {
+  runA: [
+    '.......KKKKKK',
+    '......KMMMMMMK',
+    '.....KMMMMMMMMKKK',
+    '.....KMMMMMMMMMMMK',
+    '.....KMKSSSSKSSKK',
+    '.....KMKSSSSKSSK',
+    '......KSSSSSSSSSK',
+    '......KSSSSSRRSK',
+    '.......KKSSSSKK',
+    '......KMMMMMMMK',
+    '.....KMMMMAAMMMKK',
+    '...KKMMMMMAAMMMMSK',
+    '..KSSKMMMMMMMMKKSSK',
+    '..KSSKMMMMMMMK..KK',
+    '...KK.KLLLLLLK',
+    '......KWWWWWWWK',
+    '.....KWWWKKWWWWK',
+    '....KWWWK..KWWWWK',
+    '...KWWWK....KKWWWK',
+    '..KAAAK.......KAAK',
+    '.KAAAK........KAAK',
+    'KBBBK.........KBBBBK',
+    'KKKK..........KKKKKK',
+  ],
+  runB: [
+    '.......KKKKKK',
+    '......KMMMMMMK',
+    '.....KMMMMMMMMKKK',
+    '.....KMMMMMMMMMMMK',
+    '.....KMKSSSSKSSKK',
+    '.....KMKSSSSKSSK',
+    '......KSSSSSSSSSK',
+    '......KSSSSSRRSK',
+    '.......KKSSSSKK',
+    '......KMMMMMMMK',
+    '.....KMMMMAAMMMK',
+    '.....KMMMMAAMMMK',
+    '.....KSKMMMMMKSK',
+    '.....KSKMMMMMKSK',
+    '......KKLLLLLKK',
+    '.......KWWWWWK',
+    '.......KWWWWWWK',
+    '........KWWKWWK',
+    '........KWWKWWWK',
+    '........KAAKKAAK',
+    '........KAAK.KAAK',
+    '.......KBBBBKKBBBK',
+    '.......KKKKKKKKKKK',
+  ],
+  // 발부터 미끄러져 들어오는 주자 (발끝이 오른쪽)
+  slide: [
+    '...KKKKKK...KKK',
+    '..KMMMMMMK.KSSSK',
+    '.KMMMMMMMMKKSSSK',
+    '.KMMMMMMMMMKMMK...........KKKK',
+    '.KMKSSSSKSSKMMK..........KWWWWK',
+    '.KMKSSSSKSSKMMK.........KWWWWWWK',
+    '..KKSSSSSSSKMMK........KWWWWWWWWK',
+    '...KSSSRRSKMMMKKKKKKKKKWWWKKKWWWWK',
+    '....KKSSSKMMMMMMMMMMMKWWWK...KAAAK',
+    '......KKMMMMMAAMMMMMLKWWWKKKKKBBBBK..KKKK',
+    '.......KMMMMMAAMMMMMLWWWWWWWWWWWWWKAABBBBK',
+    '........KMMMMMMMMMMMLWWWWWWWWWWWWWKAABBBBK',
+    '.........KMMMMMMMMMMLWWWWWWWWWWWWWKAABBBBK',
+    '...........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK',
+  ],
+  // 글러브를 내밀어 태그하는 수비수 (왼쪽을 봄)
+  tag: [
+    '..........KKKKKK',
+    '.........KMMMMMMK',
+    '......KKKMMMMMMMMK',
+    '.....KMMMMMMMMMMMK',
+    '......KKSSKSSSSSSK',
+    '.......KSSKSSSSSK',
+    '......KSSSSSSSSSK',
+    '.......KSRRSSSSK',
+    '........KKSSSSKK',
+    '.......KMMMMMMMMKK',
+    '......KMMMMMAAMMMMK',
+    '.....KSKMMMMAAMMMMK',
+    '....KSSKMMMMMMMMMMK',
+    '..KKSSK.KMMMMMMMMKSK',
+    '.KGGGGK..KMMMMMMMKSSK',
+    'KGGooGGK..KLLLLLLK.KK',
+    'KGgooGGK..KWWWWWWWK',
+    'KGGGGGGK.KWWWKKWWWWK',
+    '.KGGGGK.KWWWK..KWWWK',
+    '..KKKK.KWWWK....KWWK',
+    '......KAAAK.....KAAK',
+    '......KAAAK.....KAAK',
+    '.....KBBBBK....KBBBBK',
+    '.....KKKKKK....KKKKKK',
+  ],
+};
+function drawSpr(rows, ox, oy, u, team, opt = {}) {
+  const pal = { K: '#14141c', S: SKIN, R: '#a0523d', M: team.main, A: team.accent, L: '#4a2f17', W: '#eeeeee', B: '#2a2a2a', G: '#8a5526', g: '#5a3412', o: opt.ball === false ? '#8a5526' : '#ffffff' };
   ox = Math.round(ox); oy = Math.round(oy);
-  for (const [x, y, w, h] of parts) R(ox + x * u - 1, oy + y * u - 1, w * u + 2, h * u + 2, LINE); // 테두리
-  for (const [x, y, w, h, c] of parts) R(ox + x * u, oy + y * u, w * u, h * u, c);
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const c = pal[row[x]];
+      if (c) R(ox + x * u, oy + y * u, u, u, c);
+    }
+  });
 }
-// 얼굴: 눈·코·입
-function face(ox, oy, u, x, y, dir) {
-  const ex = dir > 0 ? x + 4 : x + 1;
-  R(ox + ex * u, oy + (y + 2) * u, u, u, LINE);
-  R(ox + (dir > 0 ? x + 6 : x - 1) * u, oy + (y + 3) * u, u, u, SKIN); // 코
-  R(ox + (dir > 0 ? x + 3 : x + 2) * u, oy + (y + 5) * u, 2 * u, Math.max(1, u >> 1), '#a0523d'); // 입
+// 달려오는 주자: (x = 몸 가운데, y = 발바닥)
+function drawBigRunner(x, y, team, u = 4) {
+  drawSpr(Math.sin(S.time * 14) > 0 ? SPR.runA : SPR.runB, x - 10 * u, y - 23 * u, u, team);
 }
-// 달려오는 주자 (오른쪽을 봄). ox,oy = 발 아래 가운데
-function drawBigRunner(ox, oy, team, u = 3) {
-  const st = Math.sin(S.time * 14) > 0;
-  const m = (x, w) => (st ? x : 2 - x - w); // 팔다리 번갈아
-  const parts = [
-    // 뒤쪽 다리·팔
-    [m(-3, 3), -13, 3, 5, PANTS], [m(-6, 3), -8, 3, 5, PANTS], [m(-6, 3), -4, 3, 2, team.accent], [m(-9, 4), -2, 4, 2, SHOE],
-    [m(-4, 3), -23, 3, 4, team.main], [m(-6, 3), -19, 3, 3, SKIN],
-    // 몸통
-    [-2, -24, 7, 11, team.main], [-2, -14, 7, 2, '#3a2a1a'],
-    // 앞쪽 다리
-    [m(2, 3), -13, 3, 5, PANTS], [m(4, 3), -8, 3, 5, PANTS], [m(4, 3), -4, 3, 2, team.accent], [m(5, 5), -2, 5, 2, SHOE],
-    // 머리·헬멧
-    [-1, -31, 7, 7, SKIN], [-2, -33, 8, 4, team.main], [6, -30, 3, 1, team.main], [-2, -29, 2, 3, team.main],
-    // 앞쪽 팔 (주먹)
-    [m(4, 3), -23, 3, 4, team.main], [m(6, 3), -19, 3, 3, SKIN],
-  ];
-  figure(ox, oy, u, parts);
-  face(ox, oy, u, -1, -31, 1);
-  R(ox + 0 * u, oy - 21 * u, 3 * u, 3 * u, team.accent); // 등번호 자리
+// 미끄러지는 주자: (x = 발끝, y = 바닥)
+function drawBigSlider(x, y, team, u = 4, dust = true) {
+  if (dust) for (let i = 0; i < 6; i++) R(x - 40 * u - i * 5 * u, y - (2 + ((i * 7 + Math.floor(S.time * 30)) % 5)) * u, 3 * u, 2 * u, '#d8b080');
+  drawSpr(SPR.slide, x - 42 * u, y - 14 * u, u, team);
 }
-// 발부터 미끄러져 들어오는 주자 (발끝이 오른쪽). ox,oy = 발끝 오른쪽 아래
-function drawBigSlider(ox, oy, team, u = 3, dust = true) {
-  const x0 = -27;
-  const parts = [
-    // 굽힌 뒷다리 (무릎이 위로)
-    [x0 + 13, -9, 5, 3, PANTS], [x0 + 17, -7, 3, 4, PANTS], [x0 + 17, -4, 3, 2, team.accent], [x0 + 17, -2, 4, 2, SHOE],
-    // 몸통 (뒤로 누운 자세)
-    [x0 + 3, -9, 9, 6, team.main], [x0 + 11, -8, 2, 5, '#3a2a1a'],
-    // 쭉 뻗은 앞다리 → 베이스
-    [x0 + 13, -6, 9, 3, PANTS], [x0 + 22, -6, 2, 3, team.accent], [x0 + 24, -7, 3, 4, SHOE],
-    // 머리·헬멧 (몸 왼쪽 위)
-    [x0 - 4, -15, 7, 7, SKIN], [x0 - 5, -17, 8, 4, team.main], [x0 + 3, -14, 3, 1, team.main],
-    // 들어 올린 팔 (손이 위)
-    [x0 + 5, -14, 3, 5, team.main], [x0 + 5, -17, 3, 3, SKIN],
-  ];
-  if (dust) for (let i = 0; i < 6; i++) R(ox + (x0 - 6 - i * 4) * u, oy - (2 + ((i * 7 + Math.floor(S.time * 30)) % 6)) * u * 0.6, 3 * u, 2 * u, '#d8b080');
-  figure(ox, oy, u, parts);
-  face(ox, oy, u, x0 - 4, -15, 1);
-  R(ox + (x0 + 6) * u, oy - 8 * u, 3 * u, 2 * u, team.accent); // 유니폼 줄
-}
-// 베이스에서 글러브를 내밀어 태그하는 수비수 (왼쪽을 봄). gx,gy = 글러브 가운데
-function drawBigTagger(gx, gy, team, ball, u = 3) {
-  const parts = [
-    // 뒷다리·앞다리 (무릎 굽힘)
-    [14, 4, 4, 6, PANTS], [15, 9, 3, 4, team.accent], [14, 13, 5, 2, SHOE],
-    [8, 4, 4, 6, PANTS], [6, 9, 3, 4, team.accent], [4, 13, 5, 2, SHOE],
-    // 몸통 (앞으로 숙임)
-    [8, -6, 10, 10, team.main], [8, 3, 10, 2, '#3a2a1a'],
-    // 맨손 팔
-    [15, -4, 3, 5, team.main], [15, 1, 3, 3, SKIN],
-    // 머리·모자 (챙이 왼쪽)
-    [5, -13, 7, 7, SKIN], [5, -15, 8, 3, team.main], [2, -13, 4, 1, team.main],
-    // 글러브 낀 팔: 어깨 → 팔뚝 → 손목
-    [5, -4, 4, 3, team.main], [2, -2, 4, 3, SKIN],
-  ];
-  figure(gx, gy, u, parts);
-  face(gx, gy, u, 5, -13, -1);
-  R(gx + 11 * u, gy - 3 * u, 3 * u, 3 * u, team.accent); // 가슴 번호
-  ellipse(gx, gy, 4 * u + 1, 3.5 * u + 1, LINE); ellipse(gx, gy, 4 * u, 3.5 * u, '#7b4a1e'); R(gx - 1, gy - 3 * u, 2, 6 * u, '#5a3412'); // 글러브
-  if (ball) ellipse(gx - u, gy, 1.5 * u, 1.5 * u, '#ffffff');
+// 태그하는 수비수: (gx, gy = 글러브 가운데)
+function drawBigTagger(gx, gy, team, ball = true, u = 4) {
+  drawSpr(SPR.tag, gx - 4 * u, gy - 16.5 * u, u, team, { ball });
 }
 
 function drawVAR() {
@@ -1479,31 +1526,32 @@ function drawVAR() {
   const t = v.t;
   G.fillStyle = 'rgba(5,6,20,0.9)'; G.fillRect(0, 0, W, HH);
   // 모니터 프레임
-  R(56, 34, 288, 160, '#2a2d4a'); R(60, 38, 280, 152, '#45a049');
-  R(60, 140, 280, 50, '#c08a55');
-  for (let y = 38; y < 190; y += 3) { G.fillStyle = 'rgba(0,0,0,0.12)'; G.fillRect(60, y, 280, 1); } // 주사선
-  const bx = 232, by = 160;
+  // 모니터를 크게 (폰에서도 인물이 또렷하게)
+  R(26, 20, 348, 192, '#2a2d4a'); R(30, 24, 340, 184, '#45a049');
+  R(30, 150, 340, 58, '#c08a55');
+  for (let y = 24; y < 208; y += 3) { G.fillStyle = 'rgba(0,0,0,0.1)'; G.fillRect(30, y, 340, 1); } // 주사선
+  const bx = 236, by = 178;
   if (v.play === '홈') poly([[bx - 14, by - 4], [bx + 14, by - 4], [bx + 14, by + 2], [bx, by + 8], [bx - 14, by + 2]], '#f4f4f4');
   else { R(bx - 12, by - 4, 24, 9, '#ffffff'); R(bx - 12, by + 5, 24, 2, '#9a9a9a'); }
   // 느린 화면 리플레이 (반복)
   const cyc = 1.8, rt = Math.min(1, (t % cyc) / (cyc * 0.85));
   const tFoot = v.out ? 0.86 : 0.78, tGlove = v.out ? 0.78 : 0.86;
-  const runner = { x: lerp(90, bx - 6, Math.min(1, rt / tFoot)) };
-  const glove = { x: lerp(330, bx + 6, Math.min(1, rt / tGlove)) };
+  const runner = { x: lerp(60, bx - 6, Math.min(1, rt / tFoot)) };
+  const glove = { x: lerp(390, bx + 14, Math.min(1, rt / tGlove)) };
   const sliding = rt > tFoot - 0.25;
   const team = v.team || S.my;
-  G.save(); G.beginPath(); G.rect(60, 38, 280, 152); G.clip(); // 모니터 밖으로 안 나가게
+  G.save(); G.beginPath(); G.rect(30, 24, 340, 184); G.clip(); // 모니터 밖으로 안 나가게
   const fieldT = fieldTeam();
-  if (sliding) drawBigSlider(runner.x + 30, by + 4, team);
-  else drawBigRunner(runner.x, by + 6, team);
-  drawBigTagger(glove.x + 8, by - 14, fieldT, true);
+  if (sliding) drawBigSlider(runner.x + 14, by + 6, team);
+  else drawBigRunner(runner.x, by + 4, team);
+  drawBigTagger(glove.x, by - 4, fieldT, true);
   G.restore();
   // 상단 표시
-  R(60, 38, 280, 16, 'rgba(0,0,0,0.6)');
-  if (Math.sin(t * 8) > 0) R(68, 43, 6, 6, '#ff3b3b');
-  txt('REPLAY', 78, 41, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false, align: 'left' });
-  txt(`📺 VAR 판독 중 · ${v.play}`, 270, 41, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
-  txt(`원심: ${v.orig ? '아웃' : '세이프'}`, 200, 196, { size: 12, color: '#cfd3ff' });
+  R(30, 24, 340, 16, 'rgba(0,0,0,0.6)');
+  if (Math.sin(t * 8) > 0) R(38, 29, 6, 6, '#ff3b3b');
+  txt('REPLAY', 48, 27, { size: 10, font: 'Galmuri9', color: '#ffffff', outline: false, align: 'left' });
+  txt(`📺 VAR 판독 중 · ${v.play}`, 290, 27, { size: 10, font: 'Galmuri9', color: '#ffd23f', outline: false });
+  txt(`원심: ${v.orig ? '아웃' : '세이프'}`, 200, 214, { size: 12, color: '#cfd3ff' });
   if (t > v.dur - 1.6) {
     const changed = v.orig !== v.out;
     R(90, 82, 220, 54, 'rgba(10,10,20,0.85)');
