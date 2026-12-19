@@ -846,7 +846,7 @@ function advanceOrder() {
 }
 
 const inZone = (p) => p.x >= ZONE.x0 - 1 && p.x <= ZONE.x1 + 1 && p.y >= ZONE.y0 - 1 && p.y <= ZONE.y1 + 1;
-const PITCH_NAMES = { fast: '직구', curve: '커브', change: '체인지업' };
+const PITCH_NAMES = { fast: '직구', curve: '커브', change: '체인지업', slider: '슬라이더', fork: '포크볼' };
 const HBP_X = 191.5; // 이보다 몸쪽이면 타자 몸에 맞음
 const aimPos = () => ({ x: 199.5 + 11 * Math.sin(S.time * 1.25), y: 192 + 8.5 * Math.sin(S.time * 1.7 + 1) });
 
@@ -855,10 +855,13 @@ function makePitch(type, to, hbp = false) {
     fast: { v: [138, 152], dur: 0.9, brk: 0, drop: 0 },
     curve: { v: [112, 124], dur: 1.15, brk: -10, drop: -8 },
     change: { v: [122, 132], dur: 1.05, brk: 4, drop: -3 },
+    // 늦게 꺾이는 공 (late): 슬라이더는 몸쪽처럼 오다 끝에서 바깥으로, 포크볼은 직구처럼 오다 끝에서 뚝 떨어짐
+    slider: { v: [128, 137], dur: 1.0, brk: 7, drop: 1, late: true },
+    fork: { v: [130, 140], dur: 0.98, brk: 0, drop: 8, late: true },
   }[type];
   const speed = Math.round(rand(spec.v[0], spec.v[1]));
   const dur = spec.dur - (type === 'fast' ? (speed - 138) * 0.005 : 0);
-  S.pitch = { type, speed, dur, to, from: { ...REL }, brk: hbp ? 0 : spec.brk, drop: hbp ? 0 : spec.drop, t: 0, inZone: !hbp && inZone(to), hbp };
+  S.pitch = { type, speed, dur, to, from: { ...REL }, brk: hbp ? 0 : spec.brk, drop: hbp ? 0 : spec.drop, late: !!spec.late && !hbp, t: 0, inZone: !hbp && inZone(to), hbp };
   S.swing = null;
   S.ball = null;
   S.info = userBatting() ? '...' : `${PITCH_NAMES[type]} ${speed}km`;
@@ -867,7 +870,7 @@ function makePitch(type, to, hbp = false) {
 }
 
 function cpuPitch() {
-  const type = pick(['fast', 'fast', 'fast', 'curve', 'change']);
+  const type = pick(['fast', 'fast', 'fast', 'curve', 'change', 'slider', 'fork']);
   let tx, ty;
   if (Math.random() < 0.62) { tx = rand(195, 205); ty = rand(187, 197); }
   else {
@@ -914,6 +917,7 @@ function cpuDecide(p) {
   const off = Math.max(0, d - 1); // 존 밖으로 벗어난 정도 (0 = 존 경계)
   let chase = off < 0.5 ? 0.55 : off < 1 ? 0.4 : 0.2;
   if (p.type !== 'fast') chase *= 1.25;
+  if (p.type === 'slider' || p.type === 'fork') chase *= 1.12; // 늦게 꺾이는 공은 더 잘 속음
   if (S.strikes >= 2) chase += 0.15;
   if (S.balls >= 3) chase -= 0.15;
   if (batterHas('con')) chase -= 0.08;
@@ -940,6 +944,10 @@ function cpuDecide(p) {
 function ballPos(p) {
   const u = clamp(p.t / p.dur, 0, 1);
   const bulge = 4 * u * (1 - u);
+  if (p.t <= p.dur && p.late) {
+    const k = u * u * u - u; // 처음엔 다른 곳을 향하다 끝에서 목표 지점으로 꺾임
+    return { x: lerp(p.from.x, p.to.x, u) + p.brk * k, y: lerp(p.from.y, p.to.y, u) + p.drop * k, r: 0.6 + 2 * u };
+  }
   if (p.t <= p.dur) {
     return { x: lerp(p.from.x, p.to.x, u) + p.brk * bulge * 0.5, y: lerp(p.from.y, p.to.y, u) + p.drop * bulge, r: 0.6 + 2 * u };
   }
@@ -2157,6 +2165,10 @@ function bigBallPos(p) {
   const to = mapZ(p.to);
   if (p.t > p.dur) { const m = mapZ(S.mitt); return { x: m.x, y: m.y, r: 9 }; }
   const bulge = 4 * u * (1 - u);
+  if (p.late) {
+    const k = uu * uu * uu * uu - uu; // 타자 눈앞에서 급하게 꺾임
+    return { x: lerp(HAND.x, to.x, uu) + p.brk * k * 9, y: lerp(HAND.y, to.y, uu) + p.drop * k * 7, r: 1.5 + 7.5 * uu };
+  }
   return {
     x: lerp(HAND.x, to.x, uu) + p.brk * bulge * 3,
     y: lerp(HAND.y, to.y, uu) + p.drop * bulge * 5,
@@ -2931,7 +2943,7 @@ function updateControls() {
   document.querySelectorAll('.pitch').forEach((b) => b.classList.toggle('active', b.dataset.type === S.pitchType));
   $('help').textContent = S.screen !== 'play' ? '팀을 고르고 경기를 시작하세요'
     : userBatting() ? '스페이스/클릭=스윙 · B=번트 자세 · S=도루'
-      : '1·2·3으로 구종 선택 → 조준점이 존 안에 있을 때 클릭!';
+      : '1~5로 구종 선택 → 조준점이 존 안에 있을 때 클릭!';
 }
 
 function setPitchType(t) { S.pitchType = t; updateControls(); }
@@ -2943,6 +2955,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '1') setPitchType('fast');
   if (e.key === '2') setPitchType('curve');
   if (e.key === '3') setPitchType('change');
+  if (e.key === '4') setPitchType('slider');
+  if (e.key === '5') setPitchType('fork');
   if (e.code === 'KeyB') toggleBunt();
   if (e.code === 'KeyS') requestSteal();
 });
